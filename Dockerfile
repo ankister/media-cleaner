@@ -17,12 +17,13 @@ RUN npm run build && npm test && npm prune --omit=dev
 
 FROM node:22-bookworm-slim
 ARG VERSION=dev
+ARG GIT_SHA=
 ENV NODE_ENV=production \
     PORT=3000 \
     DATA_DIR=/config \
     WEB_DIR=/app/web \
     TZ=Europe/Paris \
-    APP_VERSION=${VERSION}
+    APP_VERSION=${VERSION}${GIT_SHA:+-${GIT_SHA}}
 LABEL org.opencontainers.image.title="Media Cleaner" \
       org.opencontainers.image.description="Suivi des visionnages Plex/Jellyfin et nettoyage des médias non regardés, avec validation manuelle" \
       org.opencontainers.image.source="https://github.com/ankister/media-cleaner" \

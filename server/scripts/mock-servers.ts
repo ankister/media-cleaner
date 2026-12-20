@@ -178,6 +178,7 @@ const jellyfin = http.createServer((req, res) => {
         [fmt(now - 500 * DAY), "u1", "ep5", "Episode", "Kaamelott - s01e01 - Heat", "Transcode", "Jellyfin Android", "Pixel 8", "400"],
         [fmt(now - 450 * DAY), "u2", "deleted-ep", "Episode", "Série supprimée - s02e04 - Fin", "DirectStream", "Infuse", "Apple TV", "1500"],
       ];
+      if (/COUNT\(\*\)/.test(q)) return send(res, 200, { colums: ["COUNT(*)", "MIN(DateCreated)"], results: [[String(rows.length), rows[0][0]]], message: "" });
       if (/MIN\(DateCreated\)/.test(q)) return send(res, 200, { colums: ["MIN(DateCreated)"], results: [[rows[0][0]]], message: "" });
       const m = q.match(/DateCreated > '([^']+)'/);
       const out = m ? rows.filter((r) => r[0] > m[1]) : rows;

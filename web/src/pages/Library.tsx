@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Clapperboard, ShieldCheck, ShieldOff } from "lucide-react";
+import { Clapperboard, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { ConfirmDelete } from "./Cleanup";
 import { api, type Media } from "../api";
 import { useApi } from "../hooks";
 import { Empty, ErrorBox, Modal, PageHeader, Pagination, useToast } from "../components/ui";
@@ -17,6 +18,7 @@ export default function Library() {
   if (filter) params.set("filter", filter);
   const { data, error, reload } = useApi<{ total: number; size: number; rows: Media[] }>(`/media?${params}`);
   const [excluding, setExcluding] = useState<Media | null>(null);
+  const [deleting, setDeleting] = useState<Media[] | null>(null);
   const toast = useToast();
 
   const include = async (m: Media) => {
@@ -67,9 +69,16 @@ export default function Library() {
                   <ShieldCheck size={14} /> Surveiller à nouveau
                 </button>
               ) : (
-                <button className="btn-ghost text-xs" onClick={() => setExcluding(m)}>
-                  <ShieldOff size={14} /> Exclure
-                </button>
+                <>
+                  {(m.candidate_status === "pending" || m.candidate_status === "failed") && (
+                    <button className="btn-danger text-xs" onClick={() => setDeleting([m])}>
+                      <Trash2 size={14} /> Supprimer
+                    </button>
+                  )}
+                  <button className="btn-ghost text-xs" onClick={() => setExcluding(m)}>
+                    <ShieldOff size={14} /> Exclure
+                  </button>
+                </>
               )
             }
           />
@@ -77,6 +86,16 @@ export default function Library() {
       </div>
       {data && <Pagination page={page} size={data.size} total={data.total} onPage={setPage} />}
       <ExcludeModal media={excluding} onClose={() => setExcluding(null)} onDone={() => { setExcluding(null); void reload(); }} />
+      <ConfirmDelete
+        items={deleting}
+        onClose={() => setDeleting(null)}
+        onDone={(n, failed) => {
+          setDeleting(null);
+          if (n) toast("good", `${n} média(s) supprimé(s)`);
+          if (failed.length) toast("bad", failed.join(" · "));
+          void reload();
+        }}
+      />
     </div>
   );
 }

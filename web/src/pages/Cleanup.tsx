@@ -114,7 +114,7 @@ export default function Cleanup() {
   );
 }
 
-function ConfirmDelete({ items, onClose, onDone }: { items: Media[] | null; onClose: () => void; onDone: (ok: number, failed: string[]) => void }) {
+export function ConfirmDelete({ items, onClose, onDone }: { items: Media[] | null; onClose: () => void; onDone: (ok: number, failed: string[]) => void }) {
   const [busy, setBusy] = useState(false);
   const [checked, setChecked] = useState(false);
   if (!items) return null;

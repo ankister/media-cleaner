@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>media-cleaner</Name>
+  <Repository>ghcr.io/ankister/media-cleaner:latest</Repository>
+  <Registry>https://github.com/ankister/media-cleaner/pkgs/container/media-cleaner</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/ankister/media-cleaner/issues</Support>
+  <Project>https://github.com/ankister/media-cleaner</Project>
+  <Overview>Suivi des visionnages Plex et Jellyfin (sessions en direct, historique, statistiques) et nettoyage des films et séries qui ne sont plus regardés. Aucune suppression sans validation manuelle.</Overview>
+  <Category>MediaServer:Other Tools:</Category>
+  <WebUI>http://[IP]:[PORT:3000]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/ankister/media-cleaner/main/unraid/media-cleaner.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/ankister/media-cleaner/main/web/public/favicon.svg</Icon>
+  <Config Name="WebUI" Target="3000" Default="3000" Mode="tcp" Description="Port de l'interface web" Type="Port" Display="always" Required="true" Mask="false">3000</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/media-cleaner" Mode="rw" Description="Base de données et réglages" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/media-cleaner</Config>
+  <Config Name="TZ" Target="TZ" Default="Europe/Paris" Mode="" Description="Fuseau horaire" Type="Variable" Display="advanced" Required="false" Mask="false">Europe/Paris</Config>
+  <Config Name="LOG_LEVEL" Target="LOG_LEVEL" Default="info" Mode="" Description="Niveau de logs (debug, info, warn, error)" Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
+</Container>

@@ -88,8 +88,8 @@ export function upsertUser(db: DB, serverId: number, externalId: string, name: s
 export function applyWatchImport(db: DB, serverId: number, data: WatchImport) {
   const insertPlay = db.prepare(
     `INSERT OR IGNORE INTO history (server_id, source, user_external_id, user_name, media_type, item_external_id, parent_external_id,
-       title, grandparent_title, season, episode, year, thumb, device, started_at, stopped_at)
-     VALUES (?, 'import', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       title, grandparent_title, season, episode, year, thumb, device, player, platform, play_method, watched_ms, started_at, stopped_at)
+     VALUES (?, 'import', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   db.transaction(() => {
     const seen = new Set<string>();
@@ -115,8 +115,12 @@ export function applyWatchImport(db: DB, serverId: number, data: WatchImport) {
         p.year,
         p.thumb,
         p.device,
+        p.player ?? null,
+        p.platform ?? null,
+        p.playMethod ?? null,
+        p.watchedMs ?? null,
         p.playedAt,
-        p.playedAt,
+        p.playedAt + (p.watchedMs ?? 0),
       );
     }
   })();
@@ -163,11 +167,11 @@ function updateRemoved(db: DB, now: number) {
 export interface SyncReport {
   startedAt: number;
   finishedAt: number;
-  servers: { id: number; name: string; items: number; marks: number; error?: string }[];
+  servers: { id: number; name: string; items: number; marks: number; plays: number; error?: string; historyError?: string }[];
   newCandidates: NewCandidate[];
 }
 
-async function syncServer(db: DB, server: ServerRow, now: number, log: FastifyBaseLogger) {
+async function syncLibraries(db: DB, server: ServerRow, now: number, log: FastifyBaseLogger) {
   const client = clientFor(server);
   const selected: string[] | null = server.libraries ? JSON.parse(server.libraries) : null;
   const libraries = (await client.getLibraries()).filter((l) => !selected || selected.includes(l.id));
@@ -187,15 +191,18 @@ async function syncServer(db: DB, server: ServerRow, now: number, log: FastifyBa
     server.id,
     ...ids,
   );
+  return count;
+}
 
-  const watch = await client.getWatchData(server.history_cursor);
+/** Imports the watch history. Independent from the library step so one failing does not hide the other. */
+async function syncHistory(db: DB, server: ServerRow, log: FastifyBaseLogger) {
+  const watch = await clientFor(server).getWatchData(server.history_cursor);
+  const before = (db.prepare("SELECT COUNT(*) AS n FROM history WHERE server_id = ? AND source = 'import'").get(server.id) as { n: number }).n;
   applyWatchImport(db, server.id, watch);
-  db.prepare("UPDATE servers SET last_sync_at = ?, history_cursor = COALESCE(?, history_cursor) WHERE id = ?").run(
-    now,
-    watch.cursor ?? null,
-    server.id,
-  );
-  return { items: count, marks: watch.marks.length };
+  const after = (db.prepare("SELECT COUNT(*) AS n FROM history WHERE server_id = ? AND source = 'import'").get(server.id) as { n: number }).n;
+  db.prepare("UPDATE servers SET history_cursor = COALESCE(?, history_cursor) WHERE id = ?").run(watch.cursor ?? null, server.id);
+  log.info({ server: server.name, marks: watch.marks.length, newPlays: after - before }, "history imported");
+  return { marks: watch.marks.length, plays: after - before };
 }
 
 let running: Promise<SyncReport> | null = null;
@@ -212,18 +219,26 @@ export function syncAll(db: DB, log: FastifyBaseLogger): Promise<SyncReport> {
     const now = Date.now();
     const report: SyncReport = { startedAt: now, finishedAt: 0, servers: [], newCandidates: [] };
     for (const server of listServers(db, true)) {
+      const entry: SyncReport["servers"][number] = { id: server.id, name: server.name, items: 0, marks: 0, plays: 0 };
       try {
-        const r = await syncServer(db, server, now, log);
-        report.servers.push({ id: server.id, name: server.name, ...r });
+        entry.items = await syncLibraries(db, server, now, log);
       } catch (err) {
-        log.error({ err, server: server.name }, "sync failed");
-        report.servers.push({ id: server.id, name: server.name, items: 0, marks: 0, error: (err as Error).message });
+        log.error({ err, server: server.name }, "library sync failed");
+        entry.error = (err as Error).message;
       }
+      try {
+        Object.assign(entry, await syncHistory(db, server, log));
+      } catch (err) {
+        log.error({ err, server: server.name }, "history import failed");
+        entry.historyError = (err as Error).message;
+      }
+      if (!entry.error) db.prepare("UPDATE servers SET last_sync_at = ? WHERE id = ?").run(now, server.id);
+      report.servers.push(entry);
     }
     updateRemoved(db, now);
     recomputeLastWatched(db);
     // Do not evaluate on partial data: a failed server could hide recent plays.
-    if (report.servers.length > 0 && report.servers.every((s) => !s.error)) report.newCandidates = runEvaluation(db, now);
+    if (report.servers.length > 0 && report.servers.every((s) => !s.error && !s.historyError)) report.newCandidates = runEvaluation(db, now);
     report.finishedAt = Date.now();
     lastReport = report;
     return report;

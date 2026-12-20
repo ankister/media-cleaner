@@ -1,4 +1,4 @@
-import { httpJson, trimUrl, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, httpJson, trimUrl, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -97,24 +97,158 @@ export class JellyfinClient implements MediaServerClient {
     });
   }
 
-  /** Jellyfin has no global history API: read every user's played/resumable movies and episodes. */
-  async getWatchData(): Promise<WatchImport> {
-    const marks: WatchMark[] = [];
-    for (const user of await this.users()) {
+  /**
+   * Jellyfin keeps no play history of its own. Two sources are combined:
+   * - every user's played / in-progress movies and episodes (LastPlayedDate): the latest play of each item;
+   * - the "Playback Reporting" plugin, when installed: every play since the plugin was installed.
+   * `cursor` is the DateCreated (ms) of the latest plugin row already imported.
+   */
+  async getWatchData(cursor: number | null = null): Promise<WatchImport> {
+    const users = await this.users();
+    const userNames = new Map(users.map((u) => [String(u.Id), String(u.Name)]));
+    const userPlays: ImportedPlay[] = [];
+    for (const user of users) {
       for (const filter of ["IsPlayed", "IsResumable"]) {
         const items = await this.paged(
-          `/Users/${user.Id}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=${filter}&Fields=SeriesId&EnableImages=false&EnableUserData=true`,
+          `/Users/${user.Id}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=${filter}&Fields=SeriesId,ProductionYear&EnableImages=false&EnableUserData=true`,
         );
         for (const i of items) {
           const last = i.UserData?.LastPlayedDate ? Date.parse(i.UserData.LastPlayedDate) : NaN;
           if (!Number.isFinite(last)) continue;
-          const parent = i.Type === "Episode" ? i.SeriesId : i.Id;
-          if (!parent) continue;
-          marks.push({ userExternalId: String(user.Id), userName: user.Name, itemExternalId: String(parent), playedAt: last });
+          const play = this.toPlay(i, String(user.Id), user.Name, last);
+          if (play) userPlays.push(play);
         }
       }
     }
-    return { marks, plays: [] };
+
+    let reported: ImportedPlay[] = [];
+    let newCursor = cursor;
+    let firstReported = Infinity;
+    try {
+      const r = await this.playbackReporting(cursor);
+      reported = r.plays;
+      newCursor = r.cursor ?? cursor;
+      firstReported = r.firstAt ?? Infinity;
+    } catch (err) {
+      if (!(err instanceof HttpError && (err.status === 404 || err.status === 400))) throw err;
+      // Plugin not installed: per-user data only.
+    }
+
+    // The plugin only knows plays since it was installed: keep older "last played" dates from user data.
+    const plays = [...reported, ...userPlays.filter((p) => p.playedAt < firstReported - 60_000)];
+    for (const p of plays) if (!p.userName) p.userName = userNames.get(p.userExternalId) ?? p.userExternalId;
+    // Watch marks (used by the cleanup rules) always include every user's LastPlayedDate, even when
+    // the plugin rows are used for the history: it is the most reliable "last watched" date.
+    const marks: WatchMark[] = [...reported, ...userPlays].map(({ userExternalId, userName, itemExternalId, playedAt }) => ({
+      userExternalId,
+      userName: userName || userNames.get(userExternalId) || userExternalId,
+      itemExternalId,
+      playedAt,
+    }));
+    return { marks, plays, cursor: newCursor };
+  }
+
+  private toPlay(i: any, userId: string, userName: string, playedAt: number): ImportedPlay | null {
+    const isEpisode = i.Type === "Episode";
+    const parent = isEpisode ? i.SeriesId : i.Id;
+    if (!parent) return null;
+    return {
+      userExternalId: userId,
+      userName,
+      itemExternalId: String(parent),
+      playedAt,
+      mediaType: isEpisode ? "episode" : "movie",
+      episodeExternalId: isEpisode ? String(i.Id) : null,
+      title: i.Name ?? "?",
+      grandparentTitle: isEpisode ? (i.SeriesName ?? null) : null,
+      season: isEpisode ? (i.ParentIndexNumber ?? null) : null,
+      episode: isEpisode ? (i.IndexNumber ?? null) : null,
+      year: i.ProductionYear ?? null,
+      thumb: String(parent),
+      device: null,
+    };
+  }
+
+  /** Reads the Playback Reporting plugin database. Throws HttpError 404 when the plugin is missing. */
+  private query(sql: string) {
+    return httpJson<any>(`${this.base}/user_usage_stats/submit_custom_query`, {
+      method: "POST",
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ CustomQueryString: sql, ReplaceUserId: false }),
+      timeoutMs: 120_000,
+    });
+  }
+
+  private async playbackReporting(cursor: number | null): Promise<{ plays: ImportedPlay[]; cursor: number | null; firstAt: number | null }> {
+    const first = await this.query("SELECT MIN(DateCreated) FROM PlaybackActivity WHERE ItemType IN ('Movie', 'Episode')");
+    const firstRaw = first?.results?.[0]?.[0];
+    const firstAt = firstRaw ? parsePluginDate(String(firstRaw)) : NaN;
+    const since = cursor ? `AND DateCreated > '${formatPluginDate(cursor)}'` : "";
+    const res = await this.query(
+      `SELECT DateCreated, UserId, ItemId, ItemType, ItemName, PlaybackMethod, ClientName, DeviceName, PlayDuration FROM PlaybackActivity WHERE ItemType IN ('Movie', 'Episode') ${since} ORDER BY DateCreated`,
+    );
+    const columns: string[] = res?.colums ?? res?.columns ?? []; // the plugin really spells it "colums"
+    const rows: any[][] = res?.results ?? [];
+    if (!columns.length) {
+      if (typeof res?.message === "string" && res.message && !/executed/i.test(res.message)) throw new Error(`Playback Reporting : ${res.message}`);
+      return { plays: [], cursor, firstAt: Number.isFinite(firstAt) ? firstAt : null };
+    }
+    const col = (name: string) => columns.findIndex((c) => c.toLowerCase() === name.toLowerCase());
+    const idx = {
+      date: col("DateCreated"), user: col("UserId"), item: col("ItemId"), type: col("ItemType"), name: col("ItemName"),
+      method: col("PlaybackMethod"), client: col("ClientName"), device: col("DeviceName"), duration: col("PlayDuration"),
+    };
+
+    // Resolve episodes to their series (and get clean titles) through the library.
+    const ids = [...new Set(rows.map((r) => String(r[idx.item])))];
+    const details = new Map<string, any>();
+    const uid = await this.adminId();
+    for (let i = 0; i < ids.length; i += 100) {
+      const chunk = ids.slice(i, i + 100);
+      const r = await this.get<any>(`/Users/${uid}/Items?Ids=${chunk.join(",")}&Fields=SeriesId,ProductionYear&EnableImages=false&EnableUserData=false`);
+      for (const it of r.Items ?? []) details.set(String(it.Id), it);
+    }
+
+    const plays: ImportedPlay[] = [];
+    let max = cursor ?? 0;
+    for (const r of rows) {
+      const playedAt = parsePluginDate(String(r[idx.date]));
+      if (!Number.isFinite(playedAt)) continue;
+      max = Math.max(max, playedAt);
+      const itemId = String(r[idx.item]);
+      const d = details.get(itemId);
+      const isEpisode = String(r[idx.type]) === "Episode";
+      const parsed = parseItemName(String(r[idx.name] ?? ""), isEpisode);
+      const base: ImportedPlay = d
+        ? this.toPlay(d, String(r[idx.user]), "", playedAt)!
+        : {
+            userExternalId: String(r[idx.user]),
+            userName: "",
+            // Deleted item: the series is unknown, keep the episode id so the play still shows in the history.
+            itemExternalId: itemId,
+            playedAt,
+            mediaType: isEpisode ? "episode" : "movie",
+            episodeExternalId: isEpisode ? itemId : null,
+            title: parsed.title,
+            grandparentTitle: parsed.series,
+            season: parsed.season,
+            episode: parsed.episode,
+            year: null,
+            thumb: null,
+            device: null,
+          };
+      if (!base) continue;
+      const method = String(r[idx.method] ?? "");
+      plays.push({
+        ...base,
+        device: r[idx.device] ? String(r[idx.device]) : null,
+        player: r[idx.device] ? String(r[idx.device]) : null,
+        platform: r[idx.client] ? String(r[idx.client]) : null,
+        playMethod: /transcode/i.test(method) ? "transcode" : /directstream/i.test(method) ? "direct stream" : method ? "direct play" : null,
+        watchedMs: Number(r[idx.duration]) > 0 ? Number(r[idx.duration]) * 1000 : null,
+      });
+    }
+    return { plays, cursor: max || null, firstAt: Number.isFinite(firstAt) ? firstAt : null };
   }
 
   async getSessions(): Promise<LiveSession[]> {
@@ -165,4 +299,23 @@ export class JellyfinClient implements MediaServerClient {
   imageUrl(itemId: string, height: number) {
     return `${this.base}/Items/${encodeURIComponent(itemId)}/Images/Primary?maxHeight=${height}&quality=85&api_key=${encodeURIComponent(this.apiKey)}`;
   }
+}
+
+/** The plugin stores "2024-05-01 20:31:12.1234567" in the server's local time. */
+export function parsePluginDate(value: string): number {
+  const m = value.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  return m ? new Date(`${m[1]}T${m[2]}`).getTime() : NaN;
+}
+
+export function formatPluginDate(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.9999999`;
+}
+
+/** "Kaamelott - s01e03 - Le Duel" -> series, season, episode, title. */
+export function parseItemName(name: string, isEpisode: boolean) {
+  const m = isEpisode ? name.match(/^(.*) - s(\d+)e(\d+) - (.*)$/i) : null;
+  if (m) return { series: m[1], season: Number(m[2]), episode: Number(m[3]), title: m[4] };
+  return { series: null, season: null, episode: null, title: name || "?" };
 }

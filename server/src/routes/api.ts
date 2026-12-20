@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import type { DB } from "../db.js";
 import { getSettings, maskSettings, saveSettings, type Settings } from "../settings.js";
 import { clientFor, createClient, getServer, listServers } from "../servers/registry.js";
-import type { ServerType } from "../servers/types.js";
+import { normalizeServerUrl, type ServerType } from "../servers/types.js";
 import { isSyncRunning, lastReport, syncAll } from "../library/sync.js";
 import { DAY_MS, evaluate, runEvaluation } from "../cleanup/engine.js";
 import type { DeletionService } from "../cleanup/deleter.js";
@@ -41,7 +41,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const realToken = token === TOKEN_MASK && id ? getServer(db, id)?.token : token;
     if (!["plex", "jellyfin"].includes(type) || !url || !realToken) return reply.code(400).send({ error: "Type, URL et token requis" });
     try {
-      const client = createClient(type, url, realToken);
+      const client = createClient(type, normalizeServerUrl(url), realToken);
       const info = await client.testConnection();
       const libraries = await client.getLibraries();
       return { ok: true, ...info, libraries };
@@ -53,9 +53,15 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   app.post<{ Body: any }>("/api/servers", async (req, reply) => {
     const { type, name, url, token, enabled = true, libraries = null } = (req.body ?? {}) as any;
     if (!["plex", "jellyfin"].includes(type) || !url || !token) return reply.code(400).send({ error: "Type, URL et token requis" });
+    let cleanUrl: string;
+    try {
+      cleanUrl = normalizeServerUrl(url);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
     const r = db
       .prepare("INSERT INTO servers (type, name, url, token, enabled, libraries, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(type, name || (type === "plex" ? "Plex" : "Jellyfin"), url.trim(), token.trim(), enabled ? 1 : 0, libraries ? JSON.stringify(libraries) : null, Date.now());
+      .run(type, name || (type === "plex" ? "Plex" : "Jellyfin"), cleanUrl, token.trim(), enabled ? 1 : 0, libraries ? JSON.stringify(libraries) : null, Date.now());
     return publicServer(getServer(db, Number(r.lastInsertRowid)));
   });
 
@@ -65,9 +71,15 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const b = (req.body ?? {}) as any;
     const token = !b.token || b.token === TOKEN_MASK ? cur.token : String(b.token).trim();
     const libraries = b.libraries === undefined ? cur.libraries : b.libraries ? JSON.stringify(b.libraries) : null;
+    let cleanUrl: string;
+    try {
+      cleanUrl = normalizeServerUrl(b.url ?? cur.url);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
     db.prepare("UPDATE servers SET name = ?, url = ?, token = ?, enabled = ?, libraries = ? WHERE id = ?").run(
       b.name ?? cur.name,
-      (b.url ?? cur.url).trim(),
+      cleanUrl,
       token,
       b.enabled === undefined ? cur.enabled : b.enabled ? 1 : 0,
       libraries,
@@ -80,6 +92,15 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     db.prepare("DELETE FROM servers WHERE id = ?").run(Number(req.params.id));
     db.prepare("UPDATE media_items SET removed_at = ? WHERE removed_at IS NULL AND id NOT IN (SELECT media_id FROM media_refs)").run(Date.now());
     return { ok: true };
+  });
+
+  // Forgets the import cursor so the whole history is read again (duplicates are ignored).
+  app.post<{ Params: { id: string } }>("/api/servers/:id/reimport", async (req, reply) => {
+    const s = getServer(db, Number(req.params.id));
+    if (!s) return reply.code(404).send({ error: "Serveur introuvable" });
+    db.prepare("UPDATE servers SET history_cursor = NULL WHERE id = ?").run(s.id);
+    void deps.runSync();
+    return { started: true };
   });
 
   app.get<{ Params: { id: string } }>("/api/servers/:id/libraries", async (req, reply) => {

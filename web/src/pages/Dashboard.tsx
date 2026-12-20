@@ -55,16 +55,19 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {job?.lastReport?.servers?.some((s: any) => s.error) && (
-        <div className="card mt-6 border-bad/40 bg-bad/10 p-4 text-sm">
-          <p className="mb-1 font-medium">Dernière synchronisation incomplète</p>
-          {job.lastReport.servers
-            .filter((s: any) => s.error)
-            .map((s: any) => (
-              <p key={s.id} className="text-red-300">
-                {s.name} : {s.error}
-              </p>
+      {job?.lastReport?.servers?.length > 0 && (
+        <div className="card mt-6 p-4 text-sm">
+          <p className="mb-2 font-medium">Dernière synchronisation</p>
+          <ul className="space-y-1">
+            {job.lastReport.servers.map((s: any) => (
+              <li key={s.id}>
+                <span className="font-medium">{s.name}</span>
+                <span className="text-ink-2"> · {s.items} film(s) et série(s) · {s.plays ?? 0} nouvelle(s) lecture(s) importée(s)</span>
+                {s.error && <p className="text-red-300">Bibliothèques : {s.error}</p>}
+                {s.historyError && <p className="text-red-300">Historique : {s.historyError}</p>}
+              </li>
             ))}
+          </ul>
         </div>
       )}
     </div>

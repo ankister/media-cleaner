@@ -68,7 +68,7 @@ export default function History() {
                   </td>
                   <td className="whitespace-nowrap px-4 py-2 text-ink-2">{fmtDateTime(h.started_at)}</td>
                   <td className="whitespace-nowrap px-4 py-2 text-right tabular-nums text-ink-2">
-                    {h.source === "import" ? <span title="Importé depuis l'historique du serveur">importé</span> : `${fmtDuration(h.watched_ms)}${h.progress != null ? ` · ${h.progress} %` : ""}`}
+                    {h.source === "import" ? <span title="Importé depuis l'historique du serveur">{h.watched_ms ? `${fmtDuration(h.watched_ms)} · ` : ""}importé</span> : `${fmtDuration(h.watched_ms)}${h.progress != null ? ` · ${h.progress} %` : ""}`}
                   </td>
                 </tr>
               ))}
@@ -87,7 +87,7 @@ export default function History() {
                   </p>
                   <div className="mt-1 flex items-center gap-1">
                     <ServerBadge type={h.server_type} />
-                    {h.source === "live" && <span className="text-xs text-ink-2">{fmtDuration(h.watched_ms)}</span>}
+                    {h.watched_ms ? <span className="text-xs text-ink-2">{fmtDuration(h.watched_ms)}</span> : null}
                   </div>
                 </div>
               </li>

@@ -119,7 +119,7 @@ const jellyfin = http.createServer((req, res) => {
       { Name: "Musique", ItemId: "libmusic", CollectionType: "music" },
     ]);
   const items = p.match(/^\/Users\/(u\d)\/Items$/);
-  if (items) {
+  if (items && !url.searchParams.get("Ids")) {
     const filters = url.searchParams.get("Filters");
     if (filters) {
       if (filters !== "IsPlayed" || items[1] !== "u2") return send(res, 200, { Items: [], TotalRecordCount: 0 });
@@ -128,8 +128,8 @@ const jellyfin = http.createServer((req, res) => {
         .filter(({ c, i }) => c[6] !== null && !deleted.jellyfin.has(jfId(i)))
         .map(({ c, i }) =>
           c[2] === "movie"
-            ? { Id: jfId(i), Type: "Movie", UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } }
-            : { Id: `ep${i}`, Type: "Episode", SeriesId: jfId(i), UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } },
+            ? { Id: jfId(i), Type: "Movie", Name: c[0], ProductionYear: c[1], UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } }
+            : { Id: `ep${i}`, Type: "Episode", Name: "Épisode", SeriesName: c[0], ParentIndexNumber: 1, IndexNumber: 2, SeriesId: jfId(i), UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } },
         );
       return send(res, 200, { Items, TotalRecordCount: Items.length });
     }
@@ -165,6 +165,34 @@ const jellyfin = http.createServer((req, res) => {
   if (/^\/Items\/[^/]+\/Refresh$/.test(p)) {
     console.log(`[jellyfin] refresh ${p}`);
     return send(res, 204);
+  }
+  // Playback Reporting plugin (disable with MOCK_NO_PLAYBACK_REPORTING=1)
+  if (p === "/user_usage_stats/submit_custom_query" && req.method === "POST" && !process.env.MOCK_NO_PLAYBACK_REPORTING) {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const q: string = JSON.parse(body).CustomQueryString;
+      const fmt = (ms: number) => { const d = new Date(ms); const z = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}.1234567`; };
+      const rows = [
+        [fmt(now - 700 * DAY), "u2", jfId(1), "Movie", "Interstellar", "DirectPlay", "Jellyfin Web", "Firefox", "9840"],
+        [fmt(now - 500 * DAY), "u1", "ep5", "Episode", "Kaamelott - s01e01 - Heat", "Transcode", "Jellyfin Android", "Pixel 8", "400"],
+        [fmt(now - 450 * DAY), "u2", "deleted-ep", "Episode", "Série supprimée - s02e04 - Fin", "DirectStream", "Infuse", "Apple TV", "1500"],
+      ];
+      if (/MIN\(DateCreated\)/.test(q)) return send(res, 200, { colums: ["MIN(DateCreated)"], results: [[rows[0][0]]], message: "" });
+      const m = q.match(/DateCreated > '([^']+)'/);
+      const out = m ? rows.filter((r) => r[0] > m[1]) : rows;
+      send(res, 200, { colums: ["DateCreated", "UserId", "ItemId", "ItemType", "ItemName", "PlaybackMethod", "ClientName", "DeviceName", "PlayDuration"], results: out, message: "" });
+    });
+    return;
+  }
+  if (/^\/Users\/u1\/Items$/.test(p) && url.searchParams.get("Ids")) {
+    const ids = url.searchParams.get("Ids")!.split(",");
+    const Items = ids.flatMap((id) => {
+      if (id === "ep5") return [{ Id: "ep5", Type: "Episode", Name: "Heat", SeriesName: "Kaamelott", SeriesId: jfId(5), ParentIndexNumber: 1, IndexNumber: 1 }];
+      const i = catalogue.findIndex((_, k) => jfId(k) === id);
+      return i >= 0 ? [{ Id: id, Type: "Movie", Name: catalogue[i][0], ProductionYear: catalogue[i][1] }] : [];
+    });
+    return send(res, 200, { Items, TotalRecordCount: Items.length });
   }
   if (/^\/Items\/[^/]+\/Images\/Primary$/.test(p)) {
     res.writeHead(404);

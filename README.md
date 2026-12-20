@@ -8,7 +8,7 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 
 **Suivi des visionnages**
 - Lectures en cours en temps réel sur Plex et Jellyfin : utilisateur, lecteur, plateforme, progression, direct play ou transcodage.
-- Historique de toutes les lectures, filtrable par utilisateur, serveur ou titre. L'historique Plex existant est importé au premier démarrage.
+- Historique de toutes les lectures, filtrable par utilisateur, serveur ou titre. L'historique existant de Plex et de Jellyfin est importé (voir plus bas).
 - Statistiques sur 7, 30, 90 jours ou 1 an : lectures par jour, utilisateurs, films et séries les plus vus, plateformes, modes de lecture.
 
 **Nettoyage**
@@ -83,8 +83,12 @@ Tout se règle dans **Réglages** :
 
 - Les lectures en cours sont interrogées toutes les 15 secondes. Une lecture compte comme un visionnage au-delà de 10 minutes ou de 10 % du média.
 - Toutes les 6 heures (et au démarrage), les bibliothèques et les visionnages sont synchronisés :
-  - Plex : historique de tous les comptes (`/status/sessions/history/all`) et date de dernière lecture du propriétaire.
-  - Jellyfin : date de dernière lecture de chaque utilisateur (Jellyfin n'a pas d'historique global natif).
+  - **Plex** : tout l'historique de tous les comptes (`/status/sessions/history/all`), puis seulement les nouvelles lectures. Plex n'y inscrit que les médias regardés jusqu'au bout (ou presque).
+  - **Jellyfin** : Jellyfin n'a pas d'historique natif.
+    - Sans plugin : la date de dernière lecture de chaque film et épisode, pour chaque utilisateur. On obtient la dernière lecture, pas les précédentes.
+    - **Recommandé** : installez le plugin officiel **Playback Reporting** (Tableau de bord > Extensions > Catalogue). Media Cleaner importe alors chaque lecture enregistrée par le plugin, avec sa durée, l'appareil et le mode de lecture. Le plugin ne connaît que les lectures postérieures à son installation.
+  - Le bouton **Réimporter l'historique** (Réglages > Serveurs) relit tout l'historique. Les doublons sont ignorés.
+  - La page Activité affiche le résultat de la dernière synchronisation pour chaque serveur, et les erreurs éventuelles.
 - Les propositions sont ensuite recalculées. Si un serveur est injoignable, aucune nouvelle proposition n'est créée pour ne pas ignorer ses visionnages.
 
 **Radarr et Sonarr** : la suppression passe aujourd'hui par Plex ou Jellyfin. Le code prévoit des « fournisseurs de suppression » interchangeables (`server/src/cleanup/deleter.ts`) pour ajouter Radarr/Sonarr ensuite, afin de supprimer et ne plus surveiller le média, et d'éviter qu'il soit retéléchargé.

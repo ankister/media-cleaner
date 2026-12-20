@@ -29,11 +29,14 @@ function formatSize(bytes: number | null) {
 async function runSync() {
   const report = await syncAll(db, log);
   const s = getSettings(db);
-  const failed = report.servers.filter((x) => x.error);
+  const failed = report.servers.filter((x) => x.error || x.historyError);
   if (failed.length)
     await notify(db, log, {
       title: "Synchronisation incomplète",
-      lines: [...failed.map((f) => `${f.name} : ${f.error}`), "Aucune nouvelle proposition n'a été calculée."],
+      lines: [
+        ...failed.map((f) => `${f.name} : ${[f.error, f.historyError && `historique : ${f.historyError}`].filter(Boolean).join(" · ")}`),
+        "Aucune nouvelle proposition n'a été calculée.",
+      ],
       level: "error",
       path: "/settings",
     });

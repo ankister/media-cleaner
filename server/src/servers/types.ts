@@ -50,6 +50,10 @@ export interface ImportedPlay extends WatchMark {
   year: number | null;
   thumb: string | null;
   device: string | null;
+  player?: string | null;
+  platform?: string | null;
+  playMethod?: string | null;
+  watchedMs?: number | null;
 }
 
 export interface LiveSession {

@@ -94,6 +94,15 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     return { ok: true };
   });
 
+  // Forgets the import cursor so the whole history is read again (duplicates are ignored).
+  app.post<{ Params: { id: string } }>("/api/servers/:id/reimport", async (req, reply) => {
+    const s = getServer(db, Number(req.params.id));
+    if (!s) return reply.code(404).send({ error: "Serveur introuvable" });
+    db.prepare("UPDATE servers SET history_cursor = NULL WHERE id = ?").run(s.id);
+    void deps.runSync();
+    return { started: true };
+  });
+
   app.get<{ Params: { id: string } }>("/api/servers/:id/libraries", async (req, reply) => {
     const s = getServer(db, Number(req.params.id));
     if (!s) return reply.code(404).send({ error: "Serveur introuvable" });

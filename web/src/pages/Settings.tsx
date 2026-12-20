@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Pencil, Plus, Plug, Send, Trash2 } from "lucide-react";
+import { History, Pencil, Plus, Plug, Send, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { useApi } from "../hooks";
 import { ErrorBox, Modal, PageHeader, ServerBadge, Toggle, useToast } from "../components/ui";
@@ -175,6 +175,10 @@ function Servers() {
   const { data, reload } = useApi<any[]>("/servers");
   const [editing, setEditing] = useState<any | null>(null);
   const toast = useToast();
+  const reimport = async (s: any) => {
+    await api(`/servers/${s.id}/reimport`, { method: "POST" });
+    toast("info", `Import de l'historique de ${s.name} lancé. Le résultat s'affiche sur la page Activité.`);
+  };
   const remove = async (s: any) => {
     if (!window.confirm(`Retirer ${s.name} de Media Cleaner ? (rien n'est supprimé sur le serveur)`)) return;
     await api(`/servers/${s.id}`, { method: "DELETE" });
@@ -194,8 +198,9 @@ function Servers() {
               </div>
               <p className="truncate text-xs text-ink-2">{s.url} · dernière synchro : {fmtDateTime(s.last_sync_at)}</p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button className="btn-ghost text-xs" onClick={() => setEditing(s)}><Pencil size={14} /> Modifier</button>
+              <button className="btn-ghost text-xs" onClick={() => reimport(s)}><History size={14} /> Réimporter l'historique</button>
               <button className="btn-ghost text-xs" onClick={() => remove(s)}><Trash2 size={14} /> Retirer</button>
             </div>
           </div>

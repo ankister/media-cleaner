@@ -1,0 +1,177 @@
+/**
+ * Fake Plex (port 32401) and Jellyfin (port 8097) servers sharing the same media,
+ * for local development and end-to-end checks. Run: npx tsx scripts/mock-servers.ts
+ */
+import http from "node:http";
+
+const DAY = 86400_000;
+const now = Date.now();
+const iso = (ms: number) => new Date(ms).toISOString();
+const sec = (ms: number) => Math.floor(ms / 1000);
+
+// Shared catalogue: [title, year, kind, imdb, addedDaysAgo, plexLastViewDaysAgo|null, jellyfinLastPlayedDaysAgo|null]
+const catalogue: [string, number, "movie" | "show", string, number, number | null, number | null][] = [
+  ["Le Fabuleux Destin d'Amélie Poulain", 2001, "movie", "tt0211915", 900, 20, null],
+  ["Interstellar", 2014, "movie", "tt0816692", 800, null, 500],
+  ["Oublié depuis longtemps", 2010, "movie", "tt0000001", 700, null, null],
+  ["Récent mais jamais vu", 2024, "movie", "tt0000002", 30, null, null],
+  ["Vu sur Jellyfin il y a 2 mois", 2019, "movie", "tt0000003", 1000, 600, 60],
+  ["Kaamelott", 2005, "show", "tt0441007", 1200, null, 400],
+  ["Série du moment", 2025, "show", "tt0000004", 900, 3, null],
+];
+
+const deleted = { plex: new Set<string>(), jellyfin: new Set<string>() };
+const plexId = (i: number) => String(1000 + i);
+const jfId = (i: number) => `a${String(i).padStart(31, "0")}`;
+
+function send(res: http.ServerResponse, code: number, body?: unknown) {
+  res.writeHead(code, { "Content-Type": "application/json" });
+  res.end(body === undefined ? "" : JSON.stringify(body));
+}
+
+const plex = http.createServer((req, res) => {
+  const url = new URL(req.url!, "http://x");
+  const token = req.headers["x-plex-token"] ?? url.searchParams.get("X-Plex-Token");
+  if (url.pathname !== "/" && token !== "plex-token") return send(res, 401, { error: "unauthorized" });
+  const p = url.pathname;
+  if (p === "/") return send(res, 200, { MediaContainer: { friendlyName: "Plex Mock", version: "1.41.0" } });
+  if (p === "/library/sections")
+    return send(res, 200, {
+      MediaContainer: {
+        Directory: [
+          { key: "1", type: "movie", title: "Films" },
+          { key: "2", type: "show", title: "Séries" },
+          { key: "3", type: "artist", title: "Musique" },
+        ],
+      },
+    });
+  const m = p.match(/^\/library\/sections\/(\d)\/all$/);
+  if (m) {
+    const kind = m[1] === "1" ? "movie" : "show";
+    const Metadata = catalogue
+      .map((c, i) => ({ c, i }))
+      .filter(({ c, i }) => c[2] === kind && !deleted.plex.has(plexId(i)))
+      .map(({ c, i }) => ({
+        ratingKey: plexId(i),
+        type: kind,
+        title: c[0],
+        year: c[1],
+        addedAt: sec(now - c[4] * DAY),
+        lastViewedAt: c[5] !== null ? sec(now - c[5] * DAY) : undefined,
+        thumb: `/library/metadata/${plexId(i)}/thumb/1`,
+        Guid: [{ id: `imdb://${c[3]}` }],
+        Media: kind === "movie" ? [{ Part: [{ size: 4_500_000_000 + i * 1e8 }] }] : undefined,
+      }));
+    return send(res, 200, { MediaContainer: { size: Metadata.length, totalSize: Metadata.length, Metadata } });
+  }
+  if (p === "/accounts") return send(res, 200, { MediaContainer: { Account: [{ id: 1, name: "antoine" }, { id: 2, name: "invité" }] } });
+  if (p === "/status/sessions/history/all")
+    return send(res, 200, {
+      MediaContainer: {
+        size: 1,
+        Metadata: [
+          { type: "episode", ratingKey: "5001", grandparentKey: `/library/metadata/${plexId(6)}`, title: "Pilote", grandparentTitle: "Série du moment", parentIndex: 1, index: 1, viewedAt: sec(now - 3 * DAY), accountID: 2 },
+          { type: "track", ratingKey: "9", viewedAt: sec(now - DAY), accountID: 1 },
+        ],
+      },
+    });
+  if (p === "/status/sessions")
+    return send(res, 200, {
+      MediaContainer: {
+        Metadata: [
+          {
+            type: "movie", sessionKey: "7", ratingKey: plexId(0), title: catalogue[0][0], year: 2001, duration: 7_200_000, viewOffset: 1_800_000,
+            thumb: `/library/metadata/${plexId(0)}/thumb/1`, User: { id: "1", title: "antoine" },
+            Player: { title: "Salon", platform: "Android TV", product: "Plex for Android (TV)", state: "playing", address: "192.168.1.20" }, Session: { id: "abc" },
+          },
+          { type: "track", sessionKey: "8", title: "Chanson", User: { id: "1", title: "antoine" }, Player: { state: "playing" } },
+        ],
+      },
+    });
+  const d = p.match(/^\/library\/metadata\/(\d+)$/);
+  if (d && req.method === "DELETE") {
+    deleted.plex.add(d[1]);
+    console.log(`[plex] DELETE ${d[1]}`);
+    return send(res, 200);
+  }
+  if (/^\/library\/sections\/\d\/refresh$/.test(p)) {
+    console.log(`[plex] refresh ${p}`);
+    return send(res, 200);
+  }
+  send(res, 404, { error: "not found" });
+});
+
+const jellyfin = http.createServer((req, res) => {
+  const url = new URL(req.url!, "http://x");
+  const token = req.headers["x-emby-token"] ?? url.searchParams.get("api_key");
+  if (token !== "jf-key") return send(res, 401, { error: "unauthorized" });
+  const p = url.pathname;
+  const users = [
+    { Id: "u1", Name: "Antoine", Policy: { IsAdministrator: true } },
+    { Id: "u2", Name: "Camille", Policy: { IsAdministrator: false } },
+  ];
+  if (p === "/System/Info") return send(res, 200, { ServerName: "Jellyfin Mock", Version: "10.10.7" });
+  if (p === "/Users") return send(res, 200, users);
+  if (p === "/Library/VirtualFolders")
+    return send(res, 200, [
+      { Name: "Films", ItemId: "libmovies", CollectionType: "movies" },
+      { Name: "Séries", ItemId: "libshows", CollectionType: "tvshows" },
+      { Name: "Musique", ItemId: "libmusic", CollectionType: "music" },
+    ]);
+  const items = p.match(/^\/Users\/(u\d)\/Items$/);
+  if (items) {
+    const filters = url.searchParams.get("Filters");
+    if (filters) {
+      if (filters !== "IsPlayed" || items[1] !== "u2") return send(res, 200, { Items: [], TotalRecordCount: 0 });
+      const Items = catalogue
+        .map((c, i) => ({ c, i }))
+        .filter(({ c, i }) => c[6] !== null && !deleted.jellyfin.has(jfId(i)))
+        .map(({ c, i }) =>
+          c[2] === "movie"
+            ? { Id: jfId(i), Type: "Movie", UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } }
+            : { Id: `ep${i}`, Type: "Episode", SeriesId: jfId(i), UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } },
+        );
+      return send(res, 200, { Items, TotalRecordCount: Items.length });
+    }
+    const kind = url.searchParams.get("IncludeItemTypes") === "Movie" ? "movie" : "show";
+    const Items = catalogue
+      .map((c, i) => ({ c, i }))
+      .filter(({ c, i }) => c[2] === kind && !deleted.jellyfin.has(jfId(i)))
+      .map(({ c, i }) => ({
+        Id: jfId(i),
+        Name: c[0],
+        ProductionYear: c[1],
+        DateCreated: iso(now - (c[4] - 2) * DAY),
+        ProviderIds: { Imdb: c[3] },
+        MediaSources: kind === "movie" ? [{ Size: 4_500_000_000 + i * 1e8 }] : undefined,
+      }));
+    return send(res, 200, { Items, TotalRecordCount: Items.length });
+  }
+  if (p === "/Sessions")
+    return send(res, 200, [
+      {
+        Id: "s1", UserId: "u2", UserName: "Camille", Client: "Jellyfin Web", DeviceName: "Firefox", RemoteEndPoint: "10.0.0.5",
+        NowPlayingItem: { Id: "ep5", Type: "Episode", Name: "Le Duel", SeriesName: "Kaamelott", SeriesId: jfId(5), ParentIndexNumber: 1, IndexNumber: 3, RunTimeTicks: 3_600_000_000 * 1.3 },
+        PlayState: { PositionTicks: 1_200_000_000, IsPaused: false, PlayMethod: "Transcode" },
+      },
+      { Id: "s2", UserName: "Idle" },
+    ]);
+  const d = p.match(/^\/Items\/([^/]+)$/);
+  if (d && req.method === "DELETE") {
+    deleted.jellyfin.add(d[1]);
+    console.log(`[jellyfin] DELETE ${d[1]}`);
+    return send(res, 204);
+  }
+  if (/^\/Items\/[^/]+\/Refresh$/.test(p)) {
+    console.log(`[jellyfin] refresh ${p}`);
+    return send(res, 204);
+  }
+  if (/^\/Items\/[^/]+\/Images\/Primary$/.test(p)) {
+    res.writeHead(404);
+    return res.end();
+  }
+  send(res, 404, { error: "not found" });
+});
+
+plex.listen(32401, () => console.log("Plex mock on :32401 (token: plex-token)"));
+jellyfin.listen(8097, () => console.log("Jellyfin mock on :8097 (api key: jf-key)"));

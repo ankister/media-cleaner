@@ -1,0 +1,58 @@
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
+    headers: opts.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    credentials: "same-origin",
+  });
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : undefined;
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    window.dispatchEvent(new Event("mc:unauthorized"));
+  }
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Erreur ${res.status}`);
+  return data as T;
+}
+
+export function imageUrl(serverId: number | null | undefined, thumb: string | null | undefined, h = 300) {
+  if (!serverId || !thumb) return null;
+  return `/api/image?server=${serverId}&thumb=${encodeURIComponent(thumb)}&h=${h}`;
+}
+
+export interface Ref {
+  serverId: number;
+  server: string;
+  type: "plex" | "jellyfin";
+  library: string;
+  thumb: string | null;
+}
+
+export interface Media {
+  id: number;
+  kind: "movie" | "show";
+  title: string;
+  year: number | null;
+  added_at: number | null;
+  last_watched_at: number | null;
+  last_watched_by: string | null;
+  size_bytes: number | null;
+  excluded: boolean;
+  exclude_reason: string | null;
+  excluded_at: number | null;
+  candidate_id: number | null;
+  candidate_status: string | null;
+  refs: Ref[];
+  daysInactive: number | null;
+  daysLeft: number | null;
+  referenceType: "added" | "watched" | null;
+  detected_at?: number;
+  decided_at?: number | null;
+  keep_until?: number | null;
+  error?: string | null;
+}

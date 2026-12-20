@@ -1,0 +1,205 @@
+import { httpJson, trimUrl, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+
+const PAGE = 500;
+
+function idFromKey(key?: string): string | null {
+  if (!key) return null;
+  const m = key.match(/\/library\/metadata\/(\d+)/);
+  return m ? m[1] : null;
+}
+
+export function normalizePlexGuid(id: string): string | null {
+  // New agents: "imdb://tt0111161", "tmdb://278", "tvdb://81189"
+  let m = id.match(/^(imdb|tmdb|tvdb):\/\/(.+)$/);
+  if (m) return `${m[1]}:${m[2]}`;
+  // Legacy agents: "com.plexapp.agents.imdb://tt0111161?lang=en", "com.plexapp.agents.thetvdb://81189?lang=en"
+  m = id.match(/^com\.plexapp\.agents\.(imdb|themoviedb|thetvdb):\/\/([^?/]+)/);
+  if (m) return `${{ imdb: "imdb", themoviedb: "tmdb", thetvdb: "tvdb" }[m[1]]}:${m[2]}`;
+  return null;
+}
+
+export class PlexClient implements MediaServerClient {
+  readonly type = "plex" as const;
+  private base: string;
+  private accounts: Map<string, string> | null = null;
+
+  constructor(
+    url: string,
+    private token: string,
+  ) {
+    this.base = trimUrl(url);
+  }
+
+  private headers(extra: Record<string, string> = {}) {
+    return {
+      Accept: "application/json",
+      "X-Plex-Token": this.token,
+      "X-Plex-Client-Identifier": "media-cleaner",
+      "X-Plex-Product": "Media Cleaner",
+      ...extra,
+    };
+  }
+
+  private get<T>(path: string, extra?: Record<string, string>) {
+    return httpJson<T>(`${this.base}${path}`, { headers: this.headers(extra) });
+  }
+
+  async testConnection() {
+    const r = await this.get<any>("/");
+    // "/" only needs to be reachable; check the token on a protected endpoint too.
+    await this.get<any>("/library/sections");
+    return { name: r.MediaContainer?.friendlyName ?? "Plex", version: r.MediaContainer?.version ?? "?" };
+  }
+
+  async getLibraries(): Promise<Library[]> {
+    const r = await this.get<any>("/library/sections");
+    return (r.MediaContainer?.Directory ?? [])
+      .filter((d: any) => d.type === "movie" || d.type === "show")
+      .map((d: any) => ({ id: String(d.key), name: d.title, kind: d.type }));
+  }
+
+  async getItems(library: Library): Promise<LibraryItem[]> {
+    const items: LibraryItem[] = [];
+    for (let start = 0; ; start += PAGE) {
+      const r = await this.get<any>(`/library/sections/${library.id}/all?includeGuids=1`, {
+        "X-Plex-Container-Start": String(start),
+        "X-Plex-Container-Size": String(PAGE),
+      });
+      const meta: any[] = r.MediaContainer?.Metadata ?? [];
+      for (const m of meta) {
+        if (m.type !== "movie" && m.type !== "show") continue;
+        const guids = new Set<string>();
+        for (const g of m.Guid ?? []) {
+          const n = normalizePlexGuid(g.id);
+          if (n) guids.add(n);
+        }
+        if (m.guid) {
+          const n = normalizePlexGuid(m.guid);
+          if (n) guids.add(n);
+        }
+        let size: number | null = null;
+        for (const media of m.Media ?? []) for (const p of media.Part ?? []) if (p.size) size = (size ?? 0) + Number(p.size);
+        items.push({
+          externalId: String(m.ratingKey),
+          kind: m.type,
+          title: m.title,
+          year: m.year ?? null,
+          addedAt: m.addedAt ? m.addedAt * 1000 : null,
+          guids: [...guids],
+          sizeBytes: size,
+          thumb: m.thumb ?? null,
+          lastViewedAt: m.lastViewedAt ? m.lastViewedAt * 1000 : null,
+        });
+      }
+      const total = r.MediaContainer?.totalSize ?? r.MediaContainer?.size ?? meta.length;
+      if (meta.length < PAGE || start + PAGE >= total) break;
+    }
+    return items;
+  }
+
+  private async getAccounts() {
+    if (this.accounts) return this.accounts;
+    const r = await this.get<any>("/accounts");
+    this.accounts = new Map((r.MediaContainer?.Account ?? []).map((a: any) => [String(a.id), a.name || `Compte ${a.id}`]));
+    return this.accounts;
+  }
+
+  /** Imports play history for every account (incremental through `cursor`, a viewedAt in seconds). */
+  async getWatchData(cursor: number | null): Promise<WatchImport> {
+    const accounts = await this.getAccounts().catch(() => new Map<string, string>());
+    const plays: ImportedPlay[] = [];
+    let maxViewed = cursor ?? 0;
+    const filter = cursor ? `&viewedAt>=${cursor}` : "";
+    for (let start = 0; ; start += PAGE) {
+      const r = await this.get<any>(`/status/sessions/history/all?sort=viewedAt:desc${filter}`, {
+        "X-Plex-Container-Start": String(start),
+        "X-Plex-Container-Size": String(PAGE),
+      });
+      const meta: any[] = r.MediaContainer?.Metadata ?? [];
+      for (const h of meta) {
+        if (h.type !== "movie" && h.type !== "episode") continue;
+        const ownId = h.ratingKey ? String(h.ratingKey) : idFromKey(h.key);
+        const parent = h.type === "movie" ? ownId : idFromKey(h.grandparentKey);
+        if (!parent || !h.viewedAt) continue;
+        maxViewed = Math.max(maxViewed, h.viewedAt);
+        const uid = String(h.accountID ?? "unknown");
+        plays.push({
+          userExternalId: uid,
+          userName: accounts.get(uid) ?? `Compte ${uid}`,
+          itemExternalId: parent,
+          playedAt: h.viewedAt * 1000,
+          mediaType: h.type,
+          episodeExternalId: h.type === "episode" ? ownId : null,
+          title: h.title,
+          grandparentTitle: h.grandparentTitle ?? null,
+          season: h.parentIndex ?? null,
+          episode: h.index ?? null,
+          year: h.year ?? (h.originallyAvailableAt ? Number(String(h.originallyAvailableAt).slice(0, 4)) : null),
+          thumb: h.grandparentThumb ?? h.thumb ?? null,
+          device: h.deviceID ? String(h.deviceID) : null,
+        });
+      }
+      const total = r.MediaContainer?.totalSize ?? r.MediaContainer?.size ?? meta.length;
+      if (meta.length < PAGE || start + PAGE >= total) break;
+    }
+    const marks: WatchMark[] = plays.map(({ userExternalId, userName, itemExternalId, playedAt }) => ({
+      userExternalId,
+      userName,
+      itemExternalId,
+      playedAt,
+    }));
+    return { marks, plays, cursor: maxViewed || null };
+  }
+
+  async getSessions(): Promise<LiveSession[]> {
+    const r = await this.get<any>("/status/sessions");
+    const out: LiveSession[] = [];
+    for (const m of r.MediaContainer?.Metadata ?? []) {
+      if (m.type !== "movie" && m.type !== "episode") continue;
+      const ts = m.TranscodeSession;
+      const playMethod = ts
+        ? ts.videoDecision === "transcode" || ts.audioDecision === "transcode"
+          ? "transcode"
+          : "direct stream"
+        : "direct play";
+      const state = m.Player?.state === "paused" ? "paused" : m.Player?.state === "buffering" ? "buffering" : "playing";
+      out.push({
+        sessionKey: String(m.Session?.id ?? m.sessionKey),
+        userExternalId: String(m.User?.id ?? "unknown"),
+        userName: m.User?.title ?? "Inconnu",
+        mediaType: m.type,
+        itemExternalId: String(m.ratingKey),
+        parentExternalId: m.type === "movie" ? String(m.ratingKey) : String(m.grandparentRatingKey ?? idFromKey(m.grandparentKey)),
+        title: m.title,
+        grandparentTitle: m.grandparentTitle ?? null,
+        season: m.parentIndex ?? null,
+        episode: m.index ?? null,
+        year: m.year ?? null,
+        thumb: m.type === "episode" ? (m.grandparentThumb ?? m.thumb ?? null) : (m.thumb ?? null),
+        player: m.Player?.title ?? null,
+        device: m.Player?.device ?? null,
+        platform: m.Player?.platform ?? null,
+        product: m.Player?.product ?? null,
+        ip: m.Player?.remotePublicAddress || m.Player?.address || null,
+        playMethod,
+        state,
+        durationMs: m.duration ?? null,
+        positionMs: m.viewOffset ?? null,
+      });
+    }
+    return out;
+  }
+
+  async deleteItem(externalId: string) {
+    await httpJson(`${this.base}/library/metadata/${encodeURIComponent(externalId)}`, { method: "DELETE", headers: this.headers() });
+  }
+
+  async refreshLibrary(libraryId: string) {
+    await this.get(`/library/sections/${encodeURIComponent(libraryId)}/refresh`);
+  }
+
+  imageUrl(thumb: string, height: number) {
+    const width = Math.round((height * 2) / 3);
+    return `${this.base}/photo/:/transcode?width=${width}&height=${height}&minSize=1&upscale=1&url=${encodeURIComponent(thumb)}&X-Plex-Token=${encodeURIComponent(this.token)}`;
+  }
+}

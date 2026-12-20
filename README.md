@@ -1,3 +1,112 @@
 # Media Cleaner
 
-Suivi des visionnages Plex/Jellyfin et nettoyage des médias non regardés, avec validation manuelle.
+Application auto-hébergée qui suit les visionnages de vos serveurs **Plex** et **Jellyfin** et propose de supprimer les films et séries que plus personne ne regarde. **Rien n'est jamais supprimé sans votre validation.**
+
+Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi et de [Maintainerr](https://github.com/Maintainerr/Maintainerr) pour le nettoyage.
+
+## Fonctionnalités
+
+**Suivi des visionnages**
+- Lectures en cours en temps réel sur Plex et Jellyfin : utilisateur, lecteur, plateforme, progression, direct play ou transcodage.
+- Historique de toutes les lectures, filtrable par utilisateur, serveur ou titre. L'historique Plex existant est importé au premier démarrage.
+- Statistiques sur 7, 30, 90 jours ou 1 an : lectures par jour, utilisateurs, films et séries les plus vus, plateformes, modes de lecture.
+
+**Nettoyage**
+- Films et séries uniquement : les bibliothèques de musique sont ignorées.
+- Un média devient candidat quand personne ne l'a regardé depuis le délai choisi (1 an par défaut), sur aucun serveur et par aucun utilisateur.
+  - Jamais vu : le délai part de la **date d'ajout**.
+  - Déjà vu : le délai repart de la **dernière lecture**.
+- Les séries sont évaluées **en entier** : un seul épisode vu suffit à remettre le compteur à zéro, et la suppression porte sur toute la série.
+- Plex et Jellyfin qui partagent les mêmes fichiers sont fusionnés : un même film n'apparaît qu'une fois (rapprochement par IMDb, TMDB, TVDB, sinon titre + année).
+- Chaque proposition se valide à la main : **Supprimer**, **Garder** pendant une durée, ou **Exclure** définitivement.
+- Juste avant de supprimer, l'éligibilité est revérifiée : un média regardé entre-temps, exclu ou en cours de lecture n'est jamais supprimé.
+- Liste d'exclusions (film ou série entière) et journal des suppressions avec l'espace libéré.
+
+**Notifications** : dans l'application, Discord (webhook), Telegram (bot) et e-mail (SMTP), pour les nouvelles propositions et le résultat des suppressions.
+
+**Interface** web responsive (mobile et ordinateur), un compte administrateur unique.
+
+## Installation
+
+### Unraid
+
+1. Dans l'onglet **Docker**, en bas : **Add Container**, puis dans **Template**, collez l'URL du template :
+   `https://raw.githubusercontent.com/ankister/media-cleaner/main/unraid/media-cleaner.xml`
+   (ou copiez [`unraid/media-cleaner.xml`](unraid/media-cleaner.xml) dans `/boot/config/plugins/dockerMan/templates-user/`).
+2. Vérifiez le port (3000) et le dossier `/mnt/user/appdata/media-cleaner`, puis **Apply**.
+3. Ouvrez `http://IP-UNRAID:3000` et créez le compte administrateur.
+
+### Docker Compose
+
+```yaml
+services:
+  media-cleaner:
+    image: ghcr.io/ankister/media-cleaner:latest
+    container_name: media-cleaner
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - ./config:/config
+```
+
+### Docker
+
+```bash
+docker run -d --name media-cleaner -p 3000:3000 -e TZ=Europe/Paris \
+  -v /mnt/user/appdata/media-cleaner:/config ghcr.io/ankister/media-cleaner:latest
+```
+
+> Si le paquet GHCR est privé, rendez-le public dans GitHub (Packages > media-cleaner > Package settings > Change visibility), ou faites `docker login ghcr.io` sur Unraid.
+
+## Configuration
+
+Tout se règle dans **Réglages** :
+
+1. **Ajoutez vos serveurs** (ajoutez Plex *et* Jellyfin avant la première synchronisation, pour que tous les visionnages soient pris en compte) :
+   - **Plex** : URL (`http://IP:32400`) et le token du compte propriétaire ([trouver son token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/)). Pour que la suppression fonctionne, activez **Paramètres > Bibliothèque > Autoriser la suppression des médias** dans Plex.
+   - **Jellyfin** : URL (`http://IP:8096`) et une clé API (**Tableau de bord > Clés API**).
+   - Choisissez les bibliothèques à surveiller (toutes les bibliothèques de films et séries par défaut).
+2. **Nettoyage** : délai sans lecture (365 jours par défaut) et serveur qui effectue la suppression. Comme les fichiers sont partagés, la suppression passe par un seul serveur, puis l'autre est rafraîchi.
+3. **Notifications** : activez Discord, Telegram ou l'e-mail, puis envoyez un test.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `PORT` | `3000` | Port de l'interface |
+| `DATA_DIR` | `/config` | Base SQLite et réglages |
+| `TZ` | `Europe/Paris` | Fuseau horaire (statistiques par jour) |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+
+## Fonctionnement
+
+- Les lectures en cours sont interrogées toutes les 15 secondes. Une lecture compte comme un visionnage au-delà de 10 minutes ou de 10 % du média.
+- Toutes les 6 heures (et au démarrage), les bibliothèques et les visionnages sont synchronisés :
+  - Plex : historique de tous les comptes (`/status/sessions/history/all`) et date de dernière lecture du propriétaire.
+  - Jellyfin : date de dernière lecture de chaque utilisateur (Jellyfin n'a pas d'historique global natif).
+- Les propositions sont ensuite recalculées. Si un serveur est injoignable, aucune nouvelle proposition n'est créée pour ne pas ignorer ses visionnages.
+
+**Radarr et Sonarr** : la suppression passe aujourd'hui par Plex ou Jellyfin. Le code prévoit des « fournisseurs de suppression » interchangeables (`server/src/cleanup/deleter.ts`) pour ajouter Radarr/Sonarr ensuite, afin de supprimer et ne plus surveiller le média, et d'éviter qu'il soit retéléchargé.
+
+## Développement
+
+Stack : Node.js 22, TypeScript, Fastify, SQLite (better-sqlite3), React, Vite, Tailwind CSS.
+
+```bash
+# Faux serveurs Plex (:32401, token plex-token) et Jellyfin (:8097, clé jf-key)
+cd server && npm install && npx tsx scripts/mock-servers.ts
+
+# API (port 3000, données dans server/data)
+cd server && npm run dev
+
+# Interface (port 5173, proxy vers l'API)
+cd web && npm install && npm run dev
+
+# Tests
+cd server && npm test
+```
+
+## Publication
+
+Chaque push sur `main` publie `ghcr.io/ankister/media-cleaner:latest` via GitHub Actions. Un tag `v1.2.3` publie aussi `1.2.3` et `1.2`.

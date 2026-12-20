@@ -1,0 +1,11 @@
+services:
+  media-cleaner:
+    image: ghcr.io/ankister/media-cleaner:latest
+    container_name: media-cleaner
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - TZ=Europe/Paris
+    volumes:
+      - ./config:/config

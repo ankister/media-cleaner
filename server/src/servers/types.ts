@@ -116,6 +116,30 @@ export async function httpJson<T>(url: string, init: RequestInit & { timeoutMs?:
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/**
+ * Normalises a server address typed by the user: adds http:// when no scheme is given,
+ * drops trailing slashes. Throws a readable error when it still is not a valid http(s) URL.
+ */
+export function normalizeServerUrl(input: string): string {
+  let url = String(input ?? "").trim();
+  if (!url) throw new Error("L'URL du serveur est requise");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = `http://${url}`;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error(`URL invalide : « ${input} ». Exemple : http://192.168.1.10:32400`);
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error("L'URL doit commencer par http:// ou https://");
+  if (!parsed.hostname) throw new Error(`URL invalide : « ${input} »`);
+  return `${parsed.origin}${parsed.pathname}`.replace(/\/+$/, "");
+}
+
+/** Lenient version used when building clients: never throws, keeps the old value if it cannot be fixed. */
 export function trimUrl(url: string) {
-  return url.trim().replace(/\/+$/, "");
+  try {
+    return normalizeServerUrl(url);
+  } catch {
+    return url.trim().replace(/\/+$/, "");
+  }
 }

@@ -155,6 +155,12 @@ const MIGRATIONS: string[] = [
     read INTEGER NOT NULL DEFAULT 0
   );
   `,
+  // v2: URLs saved without a scheme by v0.1 ("192.168.1.55:32400") are fixed by the app on read;
+  // normalise the stored value too so the settings page shows the real address.
+  `
+  UPDATE servers SET url = 'http://' || TRIM(url) WHERE TRIM(url) NOT LIKE 'http://%' AND TRIM(url) NOT LIKE 'https://%';
+  UPDATE servers SET url = RTRIM(TRIM(url), '/');
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {

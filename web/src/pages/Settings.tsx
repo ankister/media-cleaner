@@ -278,7 +278,7 @@ function ServerModal({ server, onClose, onSaved }: { server: any; onClose: () =>
           </Field>
         )}
         <Field label="Nom"><input className="input" value={s.name} onChange={(e) => setS({ ...s, name: e.target.value })} placeholder={s.type === "plex" ? "Plex" : "Jellyfin"} /></Field>
-        <Field label="URL" hint={s.type === "plex" ? "Ex. http://192.168.1.10:32400" : "Ex. http://192.168.1.10:8096"}>
+        <Field label="URL" hint={`Ex. ${s.type === "plex" ? "http://192.168.1.10:32400" : "http://192.168.1.10:8096"} (http:// est ajouté si vous l'oubliez)`}>
           <input className="input" value={s.url} onChange={(e) => setS({ ...s, url: e.target.value })} />
         </Field>
         <Field

@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { History, Pencil, Plus, Plug, Send, Trash2 } from "lucide-react";
+import { CheckCircle2, History, Pencil, Plus, Plug, Send, Stethoscope, Trash2, XCircle } from "lucide-react";
 import { api } from "../api";
 import { useApi } from "../hooks";
-import { ErrorBox, Modal, PageHeader, ServerBadge, Toggle, useToast } from "../components/ui";
+import { ErrorBox, Modal, PageHeader, ServerBadge, Spinner, Toggle, useToast } from "../components/ui";
 import { fmtDateTime } from "../format";
 
 function Section({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
@@ -174,6 +174,7 @@ function Channel({ title, enabled, onToggle, onTest, children }: { title: string
 function Servers() {
   const { data, reload } = useApi<any[]>("/servers");
   const [editing, setEditing] = useState<any | null>(null);
+  const [diag, setDiag] = useState<any | null>(null);
   const toast = useToast();
   const reimport = async (s: any) => {
     await api(`/servers/${s.id}/reimport`, { method: "POST" });
@@ -201,6 +202,7 @@ function Servers() {
             <div className="flex flex-wrap gap-2">
               <button className="btn-ghost text-xs" onClick={() => setEditing(s)}><Pencil size={14} /> Modifier</button>
               <button className="btn-ghost text-xs" onClick={() => reimport(s)}><History size={14} /> Réimporter l'historique</button>
+              <button className="btn-ghost text-xs" onClick={() => setDiag(s)}><Stethoscope size={14} /> Diagnostic</button>
               <button className="btn-ghost text-xs" onClick={() => remove(s)}><Trash2 size={14} /> Retirer</button>
             </div>
           </div>
@@ -210,6 +212,7 @@ function Servers() {
         </button>
       </div>
       {editing && <ServerModal server={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void reload(); }} />}
+      {diag && <DiagnosticModal server={diag} onClose={() => setDiag(null)} />}
     </Section>
   );
 }
@@ -338,5 +341,44 @@ function Password() {
         </div>
       </Modal>
     </Section>
+  );
+}
+
+function DiagnosticModal({ server, onClose }: { server: any; onClose: () => void }) {
+  const { data, error, loading } = useApi<any>(`/servers/${server.id}/diagnostics`);
+  const text = data ? JSON.stringify(data, null, 2) : "";
+  const toast = useToast();
+  const sourceLabel: Record<string, string> = { import: "importées", live: "suivies en direct" };
+  return (
+    <Modal open onClose={onClose} title={`Diagnostic : ${server.name}`} footer={data && <button className="btn-ghost" onClick={() => navigator.clipboard?.writeText(text).then(() => toast("good", "Diagnostic copié"))}>Copier le diagnostic</button>}>
+      {loading && <div className="flex items-center gap-2 text-ink-2"><Spinner /> Vérification en cours…</div>}
+      {error && <ErrorBox message={error} />}
+      {data && (
+        <div className="space-y-4">
+          <ul className="space-y-2">
+            {data.checks.map((c: any) => (
+              <li key={c.label} className="flex gap-2">
+                {c.ok ? <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-good" /> : <XCircle size={16} className="mt-0.5 shrink-0 text-bad" />}
+                <div className="min-w-0">
+                  <p className="font-medium">{c.label}</p>
+                  <p className={`break-words text-xs ${c.ok ? "text-ink-2" : "text-red-300"}`}>{c.detail}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="rounded-lg bg-panel-2 p-3 text-xs">
+            <p className="mb-1 font-medium text-ink">Dans Media Cleaner</p>
+            {data.stored.length === 0 && <p className="text-ink-2">Aucune lecture enregistrée pour ce serveur.</p>}
+            {data.stored.map((r: any) => (
+              <p key={r.source} className="text-ink-2">{r.n} lecture(s) {sourceLabel[r.source] ?? r.source}, du {fmtDateTime(r.first)} au {fmtDateTime(r.last)}</p>
+            ))}
+            <p className="text-ink-2">Dernière synchro : {fmtDateTime(data.server.lastSyncAt)}{data.lastSync ? ` · ${data.lastSync.plays} nouvelle(s) lecture(s)` : ""}</p>
+            {data.lastSync?.error && <p className="text-red-300">Bibliothèques : {data.lastSync.error}</p>}
+            {data.lastSync?.historyError && <p className="text-red-300">Historique : {data.lastSync.historyError}</p>}
+            <p className="mt-1 text-ink-2">Version : {data.version}</p>
+          </div>
+        </div>
+      )}
+    </Modal>
   );
 }

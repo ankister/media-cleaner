@@ -1,4 +1,4 @@
-import { HttpError, httpJson, trimUrl, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -69,7 +69,7 @@ export class JellyfinClient implements MediaServerClient {
       const r = await this.get<any>(`${pathAndQuery}&StartIndex=${start}&Limit=${PAGE}`);
       const page: any[] = r.Items ?? [];
       items.push(...page);
-      if (page.length < PAGE || items.length >= (r.TotalRecordCount ?? 0)) break;
+      if (page.length < PAGE || (typeof r.TotalRecordCount === "number" && r.TotalRecordCount > 0 && items.length >= r.TotalRecordCount)) break;
     }
     return items;
   }
@@ -282,6 +282,48 @@ export class JellyfinClient implements MediaServerClient {
         positionMs: s.PlayState?.PositionTicks ? Math.round(s.PlayState.PositionTicks / TICKS_PER_MS) : null,
       });
     }
+    return out;
+  }
+
+  async diagnose(): Promise<DiagnosticLine[]> {
+    const out: DiagnosticLine[] = [];
+    const step = async (label: string, fn: () => Promise<string>) => {
+      try {
+        out.push({ label, ok: true, detail: await fn() });
+      } catch (err) {
+        out.push({ label, ok: false, detail: (err as Error).message });
+      }
+    };
+    await step("Connexion", async () => {
+      const i = await this.testConnection();
+      return `${i.name}, version ${i.version}`;
+    });
+    await step("Bibliothèques de films et séries", async () => {
+      const libs = await this.getLibraries();
+      return libs.length ? libs.map((l) => l.name).join(", ") : "aucune";
+    });
+    let users: any[] = [];
+    await step("Utilisateurs", async () => {
+      users = await this.users();
+      return `${users.length} utilisateur(s) : ${users.map((u) => u.Name).join(", ")}`;
+    });
+    for (const u of users) {
+      await step(`Lectures connues de ${u.Name}`, async () => {
+        const played = await this.get<any>(`/Users/${u.Id}/Items?Recursive=true&IncludeItemTypes=Movie,Episode&Filters=IsPlayed&Limit=1&EnableImages=false&EnableUserData=true&SortBy=DatePlayed&SortOrder=Descending`);
+        const last = played.Items?.[0]?.UserData?.LastPlayedDate;
+        return `${played.TotalRecordCount ?? 0} film(s)/épisode(s) marqués vus${last ? `, dernière lecture le ${new Date(last).toLocaleString("fr-FR")}` : ""}`;
+      });
+    }
+    await step("Plugin Playback Reporting", async () => {
+      try {
+        const r = await this.query("SELECT COUNT(*), MIN(DateCreated) FROM PlaybackActivity WHERE ItemType IN ('Movie', 'Episode')");
+        const [count, first] = r?.results?.[0] ?? [0, null];
+        return `installé : ${count} lecture(s) enregistrée(s)${first ? ` depuis le ${new Date(parsePluginDate(String(first))).toLocaleDateString("fr-FR")}` : ""}`;
+      } catch (err) {
+        if (err instanceof HttpError && (err.status === 404 || err.status === 400)) return "non installé : seule la dernière lecture de chaque média est disponible";
+        throw err;
+      }
+    });
     return out;
   }
 

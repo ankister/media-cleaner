@@ -60,6 +60,7 @@ function Layout({ username, onLogout }: { username: string | null; onLogout: () 
   const location = useLocation();
   useEffect(() => setOpen(false), [location.pathname]);
   const { data: pending } = useApi<any[]>("/candidates?status=pending", 60_000);
+  const { data: health } = useApi<{ version: string }>("/health");
   const logout = async () => {
     await api("/auth/logout", { method: "POST" });
     onLogout();
@@ -89,6 +90,7 @@ function Layout({ username, onLogout }: { username: string | null; onLogout: () 
       <button onClick={logout} className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-ink-2 hover:bg-panel-2 hover:text-ink">
         <LogOut size={18} /> Déconnexion{username ? ` (${username})` : ""}
       </button>
+      {health && <p className="px-3 pt-2 text-[11px] text-ink-2">Version {health.version}</p>}
     </div>
   );
 

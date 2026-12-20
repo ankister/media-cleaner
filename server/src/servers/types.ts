@@ -87,7 +87,14 @@ export interface WatchImport {
   cursor?: number | null;
 }
 
+export interface DiagnosticLine {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
 export interface MediaServerClient {
+  diagnose(): Promise<DiagnosticLine[]>;
   readonly type: ServerType;
   testConnection(): Promise<{ name: string; version: string }>;
   getLibraries(): Promise<Library[]>;

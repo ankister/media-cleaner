@@ -1,4 +1,4 @@
-import { httpJson, trimUrl, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 
@@ -91,8 +91,9 @@ export class PlexClient implements MediaServerClient {
           lastViewedAt: m.lastViewedAt ? m.lastViewedAt * 1000 : null,
         });
       }
-      const total = r.MediaContainer?.totalSize ?? r.MediaContainer?.size ?? meta.length;
-      if (meta.length < PAGE || start + PAGE >= total) break;
+      // totalSize is not always present: only stop on a short page or when the known total is reached.
+      const total = r.MediaContainer?.totalSize;
+      if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
     return items;
   }
@@ -139,8 +140,9 @@ export class PlexClient implements MediaServerClient {
           device: h.deviceID ? String(h.deviceID) : null,
         });
       }
-      const total = r.MediaContainer?.totalSize ?? r.MediaContainer?.size ?? meta.length;
-      if (meta.length < PAGE || start + PAGE >= total) break;
+      // totalSize is not always present: only stop on a short page or when the known total is reached.
+      const total = r.MediaContainer?.totalSize;
+      if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
     const marks: WatchMark[] = plays.map(({ userExternalId, userName, itemExternalId, playedAt }) => ({
       userExternalId,
@@ -187,6 +189,37 @@ export class PlexClient implements MediaServerClient {
         positionMs: m.viewOffset ?? null,
       });
     }
+    return out;
+  }
+
+  async diagnose(): Promise<DiagnosticLine[]> {
+    const out: DiagnosticLine[] = [];
+    const step = async (label: string, fn: () => Promise<string>) => {
+      try {
+        out.push({ label, ok: true, detail: await fn() });
+      } catch (err) {
+        out.push({ label, ok: false, detail: (err as Error).message });
+      }
+    };
+    await step("Connexion", async () => {
+      const i = await this.testConnection();
+      return `${i.name}, version ${i.version}`;
+    });
+    await step("Bibliothèques de films et séries", async () => {
+      const libs = await this.getLibraries();
+      return libs.length ? libs.map((l) => l.name).join(", ") : "aucune";
+    });
+    await step("Comptes Plex visibles", async () => {
+      const r = await this.get<any>("/accounts");
+      const a = r.MediaContainer?.Account ?? [];
+      return `${a.length} compte(s)${a.length <= 1 ? " : si vous partagez le serveur, le token n'est peut-être pas celui du propriétaire" : ""}`;
+    });
+    await step("Historique Plex (tous comptes)", async () => {
+      const r = await this.get<any>("/status/sessions/history/all?sort=viewedAt:desc", { "X-Plex-Container-Start": "0", "X-Plex-Container-Size": "1" });
+      const total = r.MediaContainer?.totalSize ?? r.MediaContainer?.size ?? 0;
+      const last = r.MediaContainer?.Metadata?.[0];
+      return `${total} lecture(s) au total (films, épisodes et musique)${last?.viewedAt ? `, la plus récente le ${new Date(last.viewedAt * 1000).toLocaleString("fr-FR")}` : ""}`;
+    });
     return out;
   }
 

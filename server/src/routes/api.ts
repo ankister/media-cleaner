@@ -31,7 +31,7 @@ function int(v: unknown, def: number, min = 0, max = Number.MAX_SAFE_INTEGER) {
 export function registerApi(app: FastifyInstance, deps: Deps) {
   const { db, tracker, deleter } = deps;
 
-  app.get("/api/health", async () => ({ ok: true }));
+  app.get("/api/health", async () => ({ ok: true, version: process.env.APP_VERSION ?? "dev" }));
 
   // ---------- Servers ----------
   app.get("/api/servers", async () => listServers(db).map(publicServer));
@@ -92,6 +92,26 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     db.prepare("DELETE FROM servers WHERE id = ?").run(Number(req.params.id));
     db.prepare("UPDATE media_items SET removed_at = ? WHERE removed_at IS NULL AND id NOT IN (SELECT media_id FROM media_refs)").run(Date.now());
     return { ok: true };
+  });
+
+  // Checks every call the import relies on and reports what is already stored, to explain an empty history.
+  app.get<{ Params: { id: string } }>("/api/servers/:id/diagnostics", async (req, reply) => {
+    const s = getServer(db, Number(req.params.id));
+    if (!s) return reply.code(404).send({ error: "Serveur introuvable" });
+    const checks = await clientFor(s).diagnose();
+    const stored = db
+      .prepare("SELECT source, COUNT(*) AS n, MIN(started_at) AS first, MAX(started_at) AS last FROM history WHERE server_id = ? GROUP BY source")
+      .all(s.id);
+    const marks = (db.prepare("SELECT COUNT(*) AS n FROM watch_marks WHERE server_id = ?").get(s.id) as { n: number }).n;
+    const report = lastReport?.servers.find((x) => x.id === s.id) ?? null;
+    return {
+      version: process.env.APP_VERSION ?? "dev",
+      server: { name: s.name, type: s.type, url: s.url, lastSyncAt: s.last_sync_at, historyCursor: s.history_cursor },
+      checks,
+      stored,
+      marks,
+      lastSync: report,
+    };
   });
 
   // Forgets the import cursor so the whole history is read again (duplicates are ignored).

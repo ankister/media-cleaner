@@ -4,6 +4,30 @@ Application auto-hébergée qui suit les visionnages de vos serveurs **Plex** et
 
 Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi et de [Maintainerr](https://github.com/Maintainerr/Maintainerr) pour le nettoyage.
 
+![Nettoyage : propositions de suppression à valider](docs/screenshots/desktop-01-nettoyage.png)
+
+## Captures d'écran
+
+> Captures réalisées avec des données de démonstration. Les affiches sont remplacées par des icônes parce que les faux serveurs n'ont pas d'images.
+
+| Activité en direct | Statistiques |
+|---|---|
+| ![Activité](docs/screenshots/desktop-02-activite.png) | ![Statistiques](docs/screenshots/desktop-03-statistiques.png) |
+| **Médiathèque** | **Historique** |
+| ![Médiathèque](docs/screenshots/desktop-04-mediatheque.png) | ![Historique](docs/screenshots/desktop-05-historique.png) |
+| **Confirmation avant suppression** | **Réglages** |
+| ![Confirmation](docs/screenshots/desktop-07-confirmation-suppression.png) | ![Réglages](docs/screenshots/desktop-06-reglages.png) |
+
+**Sur mobile**
+
+<p>
+  <img src="docs/screenshots/mobile-01-nettoyage.png" alt="Nettoyage sur mobile" width="19%">
+  <img src="docs/screenshots/mobile-02-activite.png" alt="Activité sur mobile" width="19%">
+  <img src="docs/screenshots/mobile-03-statistiques.png" alt="Statistiques sur mobile" width="19%">
+  <img src="docs/screenshots/mobile-04-mediatheque.png" alt="Médiathèque sur mobile" width="19%">
+  <img src="docs/screenshots/mobile-05-menu.png" alt="Menu sur mobile" width="19%">
+</p>
+
 ## Fonctionnalités
 
 **Suivi des visionnages**
@@ -89,6 +113,7 @@ Tout se règle dans **Réglages** :
     - **Recommandé** : installez le plugin officiel **Playback Reporting** (Tableau de bord > Extensions > Catalogue). Media Cleaner importe alors chaque lecture enregistrée par le plugin, avec sa durée, l'appareil et le mode de lecture. Le plugin ne connaît que les lectures postérieures à son installation.
   - Le bouton **Réimporter l'historique** (Réglages > Serveurs) relit tout l'historique. Les doublons sont ignorés.
   - La page Activité affiche le résultat de la dernière synchronisation pour chaque serveur, et les erreurs éventuelles.
+- **Diagnostic** (Réglages > Serveurs) : vérifie la connexion, les bibliothèques, les comptes et l'historique disponibles sur le serveur, et ce que Media Cleaner a déjà importé. La version de l'image est affichée en bas du menu.
 - Les propositions sont ensuite recalculées. Si un serveur est injoignable, aucune nouvelle proposition n'est créée pour ne pas ignorer ses visionnages.
 
 **Radarr et Sonarr** : la suppression passe aujourd'hui par Plex ou Jellyfin. Le code prévoit des « fournisseurs de suppression » interchangeables (`server/src/cleanup/deleter.ts`) pour ajouter Radarr/Sonarr ensuite, afin de supprimer et ne plus surveiller le média, et d'éviter qu'il soit retéléchargé.

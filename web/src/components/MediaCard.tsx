@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Eye, EyeOff, ShieldOff, Tv, Film } from "lucide-react";
+import { Eye, EyeOff, ShieldOff, Tv, Film, Unlink } from "lucide-react";
 import type { Media } from "../api";
 import { fmtDate, fmtDays, fmtSize, relative } from "../format";
 import { Badge, Poster, ServerBadge, posterOf } from "./ui";
@@ -26,6 +26,11 @@ export function MediaCard({ m, actions, selectable, selected, onSelect }: { m: M
         <div className="mt-1 flex flex-wrap items-center gap-1">
           <Badge>{m.kind === "show" ? <><Tv size={12} /> Série</> : <><Film size={12} /> Film</>}</Badge>
           {servers.map((r) => <ServerBadge key={r.type} type={r.type} name={r.server} />)}
+          {m.only_on && (
+            <Badge tone="warn">
+              <Unlink size={12} /> Absent de {m.only_on === "plex" ? "Jellyfin" : "Plex"}
+            </Badge>
+          )}
           {m.excluded && <Badge tone="accent"><ShieldOff size={12} /> Exclu</Badge>}
           {m.candidate_status === "pending" && <Badge tone="warn">À valider</Badge>}
           {m.candidate_status === "failed" && <Badge tone="bad">Échec</Badge>}

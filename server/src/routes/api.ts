@@ -5,6 +5,7 @@ import { clientFor, createClient, getServer, listServers } from "../servers/regi
 import { normalizeServerUrl, type ServerType } from "../servers/types.js";
 import { isSyncRunning, lastReport, syncAll } from "../library/sync.js";
 import { DAY_MS, evaluate, runEvaluation } from "../cleanup/engine.js";
+import { onlyOnColumn, onlyOnSql, presenceComparable, presenceSummary } from "../library/presence.js";
 import type { DeletionService } from "../cleanup/deleter.js";
 import type { SessionTracker } from "../tracking/poller.js";
 import { sendTo, type Channel } from "../notify/index.js";
@@ -260,12 +261,12 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
          FROM media_items WHERE removed_at IS NULL`,
       )
       .get();
-    return { days, totals, perDay, topUsers, topMovies, topShows, platforms, playMethods, servers, library };
+    return { days, totals, perDay, topUsers, topMovies, topShows, platforms, playMethods, servers, library, presence: presenceSummary(db) };
   });
 
   // ---------- Library ----------
   const mediaSelect = `
-    SELECT m.*, c.id AS candidate_id, c.status AS candidate_status, c.keep_until, c.error,
+    SELECT m.*, c.id AS candidate_id, c.status AS candidate_status, c.keep_until, c.error, ${onlyOnColumn},
       (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb))
          FROM media_refs r JOIN servers s ON s.id = r.server_id WHERE r.media_id = m.id) AS refs
     FROM media_items m
@@ -274,12 +275,14 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   function decorate(rows: any[]) {
     const { thresholdDays } = getSettings(db);
     const now = Date.now();
+    const comparable = presenceComparable(db);
     return rows.map((r) => {
       const e = evaluate({ addedAt: r.added_at, lastWatchedAt: r.last_watched_at, excluded: !!r.excluded }, now, thresholdDays);
       return {
         ...r,
         excluded: !!r.excluded,
         refs: JSON.parse(r.refs ?? "[]"),
+        only_on: comparable ? (r.only_on ?? null) : null,
         daysInactive: e.daysInactive,
         referenceType: e.referenceType,
         daysLeft: e.daysInactive === null || r.excluded ? null : Math.max(0, thresholdDays - e.daysInactive),
@@ -305,6 +308,13 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     if (q.filter === "never") where.push("m.last_watched_at IS NULL");
     if (q.filter === "watched") where.push("m.last_watched_at IS NOT NULL");
     if (q.filter === "pending") where.push("c.status = 'pending'");
+    if (["only_plex", "only_jellyfin", "single_server"].includes(q.filter)) {
+      // Meaningless until both a Plex and a Jellyfin server are enabled and synced.
+      if (!presenceComparable(db)) where.push("0");
+      else if (q.filter === "only_plex") where.push(onlyOnSql("plex"));
+      else if (q.filter === "only_jellyfin") where.push(onlyOnSql("jellyfin"));
+      else where.push(`(${onlyOnSql("plex")} OR ${onlyOnSql("jellyfin")})`);
+    }
     const sorts: Record<string, string> = {
       inactive: "COALESCE(m.last_watched_at, m.added_at) ASC",
       recent: "COALESCE(m.last_watched_at, m.added_at) DESC",
@@ -342,7 +352,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const statuses = status === "open" ? ["pending", "failed", "deleting"] : [status];
     const rows = db
       .prepare(
-        `SELECT c.id AS candidate_id, c.status AS candidate_status, c.detected_at, c.decided_at, c.keep_until, c.error, m.*,
+        `SELECT c.id AS candidate_id, c.status AS candidate_status, c.detected_at, c.decided_at, c.keep_until, c.error, m.*, ${onlyOnColumn},
           (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb))
              FROM media_refs r JOIN servers s ON s.id = r.server_id WHERE r.media_id = m.id) AS refs
          FROM candidates c JOIN media_items m ON m.id = c.media_id

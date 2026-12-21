@@ -42,6 +42,7 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
   - Déjà vu : le délai repart de la **dernière lecture**.
 - Les séries sont évaluées **en entier** : un seul épisode vu suffit à remettre le compteur à zéro, et la suppression porte sur toute la série.
 - Plex et Jellyfin qui partagent les mêmes fichiers sont fusionnés : un même film n'apparaît qu'une fois (rapprochement par IMDb, TMDB, TVDB, sinon titre + année).
+- Les films et séries présents **sur un seul des deux serveurs** sont signalés : encart sur la page Activité, badge « Absent de Jellyfin / Plex » et filtre « Sur un seul serveur » dans la médiathèque. Seuls les serveurs activés et déjà synchronisés comptent ; une bibliothèque non surveillée sur un serveur fera apparaître ses médias comme absents.
 - Chaque proposition se valide à la main : **Supprimer**, **Garder** pendant une durée, ou **Exclure** définitivement.
 - Juste avant de supprimer, l'éligibilité est revérifiée : un média regardé entre-temps, exclu ou en cours de lecture n'est jamais supprimé.
 - Liste d'exclusions (film ou série entière) et journal des suppressions avec l'espace libéré.

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Clapperboard, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { ConfirmDelete } from "./Cleanup";
 import { api, type Media } from "../api";
@@ -9,7 +10,8 @@ import { MediaCard } from "../components/MediaCard";
 export default function Library() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
-  const [filter, setFilter] = useState("");
+  const [searchParams] = useSearchParams();
+  const [filter, setFilter] = useState(searchParams.get("filter") ?? "");
   const [sort, setSort] = useState("inactive");
   const [page, setPage] = useState(1);
   const params = new URLSearchParams({ page: String(page), size: "48", sort });
@@ -43,6 +45,9 @@ export default function Library() {
           <option value="watched">Déjà vus</option>
           <option value="pending">Proposés à la suppression</option>
           <option value="excluded">Exclus</option>
+          <option value="single_server">Sur un seul serveur</option>
+          <option value="only_plex">Uniquement sur Plex</option>
+          <option value="only_jellyfin">Uniquement sur Jellyfin</option>
         </select>
         <select className="input" value={sort} onChange={(e) => setSort(e.target.value)}>
           <option value="inactive">Inactifs depuis le plus longtemps</option>

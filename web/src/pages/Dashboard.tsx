@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Pause, Play, RefreshCw, MonitorPlay, Trash2, Clock, Users, HardDrive } from "lucide-react";
+import { Pause, Play, RefreshCw, MonitorPlay, Trash2, Clock, Users, HardDrive, Unlink } from "lucide-react";
 import { api } from "../api";
 import { useApi } from "../hooks";
 import { Badge, Empty, PageHeader, Poster, ServerBadge, useToast } from "../components/ui";
@@ -35,6 +35,23 @@ export default function Dashboard() {
       {servers && servers.length === 0 && (
         <div className="card mb-5 border-accent/40 bg-accent/10 p-4 text-sm">
           Aucun serveur configuré. <Link to="/settings" className="font-medium text-accent underline">Ajoutez Plex ou Jellyfin dans les réglages</Link> pour commencer.
+        </div>
+      )}
+
+      {stats?.presence?.comparable && stats.presence.onlyPlex + stats.presence.onlyJellyfin > 0 && (
+        <div className="card mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 border-warn/50 p-4 text-sm">
+          <Unlink size={18} className="shrink-0 text-yellow-300" />
+          <span className="font-medium">Médias présents sur un seul serveur :</span>
+          {stats.presence.onlyPlex > 0 && (
+            <Link to="/library?filter=only_plex" className="text-accent underline">
+              {stats.presence.onlyPlex} uniquement sur Plex
+            </Link>
+          )}
+          {stats.presence.onlyJellyfin > 0 && (
+            <Link to="/library?filter=only_jellyfin" className="text-accent underline">
+              {stats.presence.onlyJellyfin} uniquement sur Jellyfin
+            </Link>
+          )}
         </div>
       )}
 

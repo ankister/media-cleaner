@@ -18,11 +18,16 @@ const catalogue: [string, number, "movie" | "show", string, number, number | nul
   ["Vu sur Jellyfin il y a 2 mois", 2019, "movie", "tt0000003", 1000, 600, 60],
   ["Kaamelott", 2005, "show", "tt0441007", 1200, null, 400],
   ["Série du moment", 2025, "show", "tt0000004", 900, 3, null],
+  ["Uniquement sur Plex", 2018, "movie", "tt0000005", 200, null, null],
+  ["Uniquement sur Jellyfin", 2021, "show", "tt0000006", 150, null, null],
 ];
 
 const deleted = { plex: new Set<string>(), jellyfin: new Set<string>() };
 const plexId = (i: number) => String(1000 + i);
 const jfId = (i: number) => `a${String(i).padStart(31, "0")}`;
+// The last two entries exist on a single server, to exercise the "present on one server only" check.
+deleted.jellyfin.add(jfId(7));
+deleted.plex.add(plexId(8));
 
 function send(res: http.ServerResponse, code: number, body?: unknown) {
   res.writeHead(code, { "Content-Type": "application/json" });

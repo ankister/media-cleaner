@@ -48,6 +48,8 @@ export interface Media {
   candidate_id: number | null;
   candidate_status: string | null;
   refs: Ref[];
+  /** Set when the item is on Plex only or Jellyfin only, while both are configured. */
+  only_on: "plex" | "jellyfin" | null;
   daysInactive: number | null;
   daysLeft: number | null;
   referenceType: "added" | "watched" | null;

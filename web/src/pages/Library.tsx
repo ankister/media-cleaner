@@ -74,7 +74,7 @@ export default function Library() {
             m={m}
             actions={
               <>
-                {m.kind === "movie" && m.only_on && (
+                {m.only_on && (
                   <button className="btn-primary text-xs" onClick={() => setIdentifying(m)}>
                     <ScanSearch size={14} /> Identifier
                   </button>
@@ -110,8 +110,8 @@ export default function Library() {
           onDone={(r) => {
             setIdentifying(null);
             const [server, other] = identifying.only_on === "plex" ? ["Plex", "Jellyfin"] : ["Jellyfin", "Plex"];
-            if (r.linked) toast("good", `« ${r.title} » est corrigé dans ${server} et associé au film de ${other}`);
-            else toast("info", `« ${r.title} » est corrigé dans ${server}, mais aucun film de ${other} ne correspond`);
+            if (r.linked) toast("good", `« ${r.title} » est corrigé dans ${server} et associé à ${other}`);
+            else toast("info", `« ${r.title} » est corrigé dans ${server}, mais rien ne correspond sur ${other}`);
             void reload();
           }}
         />

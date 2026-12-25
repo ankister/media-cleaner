@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Check, Film, Search } from "lucide-react";
+import { Check, Film, Search, Tv } from "lucide-react";
 import { api, refreshImage, type Media } from "../api";
 import { Badge, ErrorBox, Modal, Spinner } from "./ui";
 
@@ -88,7 +88,7 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
     <Modal
       open
       onClose={busy === "apply" ? () => {} : onClose}
-      title="Identifier le film"
+      title={media.kind === "show" ? "Identifier la série" : "Identifier le film"}
       footer={
         <>
           <button className="btn-ghost" onClick={onClose} disabled={busy === "apply"}>Annuler</button>
@@ -105,7 +105,7 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
         </div>
         {info?.path && (
           <div>
-            <dt className="text-xs text-ink-2">Fichier</dt>
+            <dt className="text-xs text-ink-2">{media.kind === "show" ? "Dossier" : "Fichier"}</dt>
             <dd className="break-all">{info.path}</dd>
           </div>
         )}
@@ -116,8 +116,8 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
           {field("year", "Année", { inputMode: "numeric" })}
         </div>
         <div className="grid grid-cols-2 gap-3">
-          {field("imdb", "ID IMDb (facultatif)", { placeholder: "tt0119116" })}
-          {field("tmdb", "ID TMDB (facultatif)", { placeholder: "18", inputMode: "numeric" })}
+          {field("imdb", "ID IMDb (facultatif)", { placeholder: media.kind === "show" ? "tt0903747" : "tt0119116" })}
+          {field("tmdb", "ID TMDB (facultatif)", { placeholder: media.kind === "show" ? "1396" : "18", inputMode: "numeric" })}
         </div>
         <button className="btn-ghost w-full" disabled={busy !== ""}><Search size={16} /> Rechercher</button>
       </form>
@@ -137,7 +137,7 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
               className={`flex w-full gap-3 rounded-lg border p-2 text-left ${picked === i ? "border-accent ring-1 ring-accent" : "border-line hover:bg-panel-2"}`}
             >
               <span className="flex aspect-[2/3] w-14 shrink-0 items-center justify-center self-start overflow-hidden rounded bg-panel-2 text-ink-2">
-                {r.imageUrl ? <img src={r.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" /> : <Film size={20} />}
+                {r.imageUrl ? <img src={r.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" className="h-full w-full object-cover" /> : media.kind === "show" ? <Tv size={20} /> : <Film size={20} />}
               </span>
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{r.title}</span> {r.year && <span className="text-ink-2">({r.year})</span>}

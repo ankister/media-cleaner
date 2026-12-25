@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { openDb } from "../db.js";
 import { PlexClient } from "../servers/plex.js";
 import type { LibraryItem } from "../servers/types.js";
-import { guessFromPath, identifyApply, identifySearch } from "./identify.js";
+import { guessFromPath, identifyApply, identifyInfo, identifySearch } from "./identify.js";
 import { updateRemoved, upsertItem } from "./sync.js";
 
 const lib = { id: "L", name: "Films" };
@@ -104,6 +104,43 @@ describe("identify through Jellyfin", () => {
   });
 });
 
+describe("identify a show", () => {
+  it("uses the series search of Jellyfin and never matches a movie with the same id", async () => {
+    const calls: string[] = [];
+    let ids: Record<string, string> = { Tvdb: "9" };
+    const api = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const json = (v: unknown) => res.end(JSON.stringify(v));
+        calls.push(`${req.method} ${req.url}`);
+        if (req.url === "/Users") return json([{ Id: "u", Policy: { IsAdministrator: true } }]);
+        if (req.url === "/Items/RemoteSearch/Series")
+          return json([{ Name: "Film", ProviderIds: { Tmdb: "1" } }, { Name: "Bonne série", PremiereDate: "2023-04-20T00:00:00Z", ProviderIds: { Tmdb: "5" } }]);
+        if (req.url!.includes("/Apply/")) {
+          ids = JSON.parse(body).ProviderIds;
+          return res.writeHead(204).end();
+        }
+        json({ Items: [{ Id: "s", Type: "Series", Name: "Bonne série", ProductionYear: 2023, ProviderIds: ids, Path: "/series/Bonne série" }] });
+      });
+    });
+    await new Promise<void>((r) => api.listen(0, "127.0.0.1", r));
+    try {
+      const { db } = setup(`http://127.0.0.1:${(api.address() as AddressInfo).port}`);
+      const plex = upsertItem(db, 1, lib, film({ externalId: "ps", kind: "show", title: "Bonne série", year: 2023, guids: ["tmdb:5"] }), 1);
+      const jelly = upsertItem(db, 2, lib, film({ externalId: "s", kind: "show", title: "Mauvaise série", guids: ["tvdb:9"], sizeBytes: 42 }), 1);
+      expect((await identifyInfo(db, jelly)).suggestion).toEqual({ title: "Bonne série", year: null });
+      const results = await identifySearch(db, jelly, { title: "Bonne série", year: null, imdb: null, tmdb: null });
+      expect(results.map((r) => [r.year, r.onOther])).toEqual([[null, false], [2023, true]]);
+      expect(await identifyApply(db, jelly, results[1])).toMatchObject({ linked: true });
+      expect(db.prepare("SELECT media_id, size_bytes FROM media_refs WHERE external_id = 's'").get()).toEqual({ media_id: plex, size_bytes: 42 });
+      expect(calls).toContain("POST /Items/RemoteSearch/Series");
+    } finally {
+      api.close();
+    }
+  });
+});
+
 describe("identify through Plex", () => {
   it("searches by id, waits for the new metadata, then merges with Jellyfin", async () => {
     const calls: string[] = [];
@@ -133,7 +170,7 @@ describe("identify through Plex", () => {
       const results = await identifySearch(db, plex, { title: "x", year: 1999, imdb: "tt1", tmdb: null });
       expect(results.map((r) => r.onOther)).toEqual([true, false]);
       expect(calls.at(-1)).toBe("GET /library/metadata/p/matches?manual=1&title=imdb-tt1&year=&agent=tv.plex.agents.movie&language=fr-FR");
-      await expect(new PlexClient(url, "t", 5).applyMovie("p", results[0])).rejects.toThrow("n'a pas conservé");
+      await expect(new PlexClient(url, "t", 5).applyMatch("p", "movie", results[0])).rejects.toThrow("n'a pas conservé");
       ignore = false;
       expect(await identifyApply(db, plex, results[0])).toEqual({ title: "Bon film", year: 2020, linked: true });
       expect((db.prepare("SELECT media_id FROM media_refs WHERE external_id = 'p'").get() as any).media_id).toBe(jelly);
@@ -149,5 +186,9 @@ describe("title guessed from the file name", () => {
     ["/films/Le.Bon.Film.1997.1080p.x264.mkv", "Le Bon Film", 1997],
     ["D:\\Films\\2012 (2009).mkv", "2012", 2009],
   ])("%s", (path, title, year) => expect(guessFromPath(path)).toEqual({ title, year }));
+  it("reads the folder of a show, with or without a year", () => {
+    expect(guessFromPath("/series/Shōgun (2024) [tvdbid-392573]", "show")).toEqual({ title: "Shōgun", year: 2024 });
+    expect(guessFromPath("/series/La.Diplomate/", "show")).toEqual({ title: "La Diplomate", year: null });
+  });
   it("gives up without a year", () => expect(guessFromPath("/films/film.mkv")).toBeNull());
 });

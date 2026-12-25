@@ -99,12 +99,34 @@ export interface MediaServerClient {
   testConnection(): Promise<{ name: string; version: string }>;
   getLibraries(): Promise<Library[]>;
   getItems(library: Library): Promise<LibraryItem[]>;
+  /** Disk usage of each show of a library (show id -> bytes), summed from its episode files. */
+  getShowSizes(library: Library): Promise<Map<string, number>>;
   getWatchData(cursor: number | null): Promise<WatchImport>;
   getSessions(): Promise<LiveSession[]>;
   deleteItem(externalId: string): Promise<void>;
   refreshLibrary(libraryId: string): Promise<void>;
   /** Returns an authenticated URL to fetch a poster. Only ever used server-side. */
   imageUrl(thumbOrId: string, height: number): string;
+}
+
+/**
+ * Sums file sizes per show. A file holding several episodes is listed once per episode
+ * by the servers, so each path is only counted once.
+ */
+export class ShowSizes {
+  readonly totals = new Map<string, number>();
+  private seen = new Set<string>();
+
+  add(showId: string, file: string | null, size: unknown) {
+    const bytes = Number(size);
+    if (!(bytes > 0)) return;
+    if (file) {
+      const key = `${showId}|${file}`;
+      if (this.seen.has(key)) return;
+      this.seen.add(key);
+    }
+    this.totals.set(showId, (this.totals.get(showId) ?? 0) + bytes);
+  }
 }
 
 export class HttpError extends Error {

@@ -1,4 +1,4 @@
-import { HttpError, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -33,8 +33,8 @@ export class JellyfinClient implements MediaServerClient {
     };
   }
 
-  private get<T>(path: string) {
-    return httpJson<T>(`${this.base}${path}`, { headers: this.headers() });
+  private get<T>(path: string, timeoutMs?: number) {
+    return httpJson<T>(`${this.base}${path}`, { headers: this.headers(), timeoutMs });
   }
 
   async testConnection() {
@@ -63,10 +63,10 @@ export class JellyfinClient implements MediaServerClient {
       .map((f) => ({ id: String(f.ItemId), name: f.Name, kind: f.CollectionType === "movies" ? "movie" : "show" }));
   }
 
-  private async paged(pathAndQuery: string): Promise<any[]> {
+  private async paged(pathAndQuery: string, timeoutMs?: number): Promise<any[]> {
     const items: any[] = [];
     for (let start = 0; ; start += PAGE) {
-      const r = await this.get<any>(`${pathAndQuery}&StartIndex=${start}&Limit=${PAGE}`);
+      const r = await this.get<any>(`${pathAndQuery}&StartIndex=${start}&Limit=${PAGE}`, timeoutMs);
       const page: any[] = r.Items ?? [];
       items.push(...page);
       if (page.length < PAGE || (typeof r.TotalRecordCount === "number" && r.TotalRecordCount > 0 && items.length >= r.TotalRecordCount)) break;
@@ -95,6 +95,20 @@ export class JellyfinClient implements MediaServerClient {
         lastViewedAt: null,
       } satisfies LibraryItem;
     });
+  }
+
+  async getShowSizes(library: Library): Promise<Map<string, number>> {
+    const uid = await this.adminId();
+    const episodes = await this.paged(
+      `/Users/${uid}/Items?ParentId=${library.id}&Recursive=true&IncludeItemTypes=Episode&Fields=SeriesId,MediaSources&EnableImages=false&EnableUserData=false`,
+      120_000,
+    );
+    const sizes = new ShowSizes();
+    for (const e of episodes) {
+      if (!e.SeriesId) continue;
+      for (const s of e.MediaSources ?? []) sizes.add(String(e.SeriesId), s.Path ?? null, s.Size);
+    }
+    return sizes.totals;
   }
 
   /**

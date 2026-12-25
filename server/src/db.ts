@@ -161,6 +161,10 @@ const MIGRATIONS: string[] = [
   UPDATE servers SET url = 'http://' || TRIM(url) WHERE TRIM(url) NOT LIKE 'http://%' AND TRIM(url) NOT LIKE 'https://%';
   UPDATE servers SET url = RTRIM(TRIM(url), '/');
   `,
+  // v3: size on disk as seen by each server; media_items.size_bytes is derived from it.
+  `
+  ALTER TABLE media_refs ADD COLUMN size_bytes INTEGER;
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {

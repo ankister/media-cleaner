@@ -29,6 +29,15 @@ const jfId = (i: number) => `a${String(i).padStart(31, "0")}`;
 deleted.jellyfin.add(jfId(7));
 deleted.plex.add(plexId(8));
 
+/** 10 episodes per show; the last two share one file, which must be counted once. */
+function episodes(gone: Set<string>, showId: (i: number) => string) {
+  return catalogue.flatMap((c, i) =>
+    c[2] !== "show" || gone.has(showId(i))
+      ? []
+      : Array.from({ length: 10 }, (_, n) => ({ id: `${showId(i)}-e${n}`, show: showId(i), file: `/tv/${c[0]}/${Math.min(n, 8)}.mkv`, size: i * 1e9 })),
+  );
+}
+
 function send(res: http.ServerResponse, code: number, body?: unknown) {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(body === undefined ? "" : JSON.stringify(body));
@@ -51,6 +60,12 @@ const plex = http.createServer((req, res) => {
       },
     });
   const m = p.match(/^\/library\/sections\/(\d)\/all$/);
+  if (m && url.searchParams.get("type") === "4") {
+    const Metadata = episodes(deleted.plex, plexId).map((e) => ({
+      type: "episode", ratingKey: e.id, grandparentRatingKey: e.show, title: e.id, Media: [{ Part: [{ file: e.file, size: e.size }] }],
+    }));
+    return send(res, 200, { MediaContainer: { size: Metadata.length, totalSize: Metadata.length, Metadata } });
+  }
   if (m) {
     const kind = m[1] === "1" ? "movie" : "show";
     const Metadata = catalogue
@@ -137,6 +152,11 @@ const jellyfin = http.createServer((req, res) => {
             : { Id: `ep${i}`, Type: "Episode", Name: "Épisode", SeriesName: c[0], ParentIndexNumber: 1, IndexNumber: 2, SeriesId: jfId(i), UserData: { LastPlayedDate: iso(now - c[6]! * DAY), Played: true } },
         );
       return send(res, 200, { Items, TotalRecordCount: Items.length });
+    }
+    if (url.searchParams.get("IncludeItemTypes") === "Episode") {
+      const all = episodes(deleted.jellyfin, jfId).map((e) => ({ Id: e.id, Type: "Episode", SeriesId: e.show, MediaSources: [{ Path: e.file, Size: e.size }] }));
+      const start = Number(url.searchParams.get("StartIndex") ?? 0);
+      return send(res, 200, { Items: all.slice(start, start + Number(url.searchParams.get("Limit") ?? 500)), TotalRecordCount: all.length });
     }
     const kind = url.searchParams.get("IncludeItemTypes") === "Movie" ? "movie" : "show";
     const Items = catalogue

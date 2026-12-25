@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Clapperboard, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Clapperboard, ScanSearch, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { ConfirmDelete } from "./Cleanup";
+import { IdentifyModal } from "../components/IdentifyModal";
 import { api, type Media } from "../api";
 import { fmtSize } from "../format";
 import { useApi } from "../hooks";
@@ -22,6 +23,7 @@ export default function Library() {
   const { data, error, reload } = useApi<{ total: number; totalBytes: number; size: number; rows: Media[] }>(`/media?${params}`);
   const [excluding, setExcluding] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media[] | null>(null);
+  const [identifying, setIdentifying] = useState<Media | null>(null);
   const toast = useToast();
 
   const include = async (m: Media) => {
@@ -71,28 +73,48 @@ export default function Library() {
             key={m.id}
             m={m}
             actions={
-              m.excluded ? (
-                <button className="btn-ghost text-xs" onClick={() => include(m)}>
-                  <ShieldCheck size={14} /> Surveiller à nouveau
-                </button>
-              ) : (
-                <>
-                  {(m.candidate_status === "pending" || m.candidate_status === "failed") && (
-                    <button className="btn-danger text-xs" onClick={() => setDeleting([m])}>
-                      <Trash2 size={14} /> Supprimer
-                    </button>
-                  )}
-                  <button className="btn-ghost text-xs" onClick={() => setExcluding(m)}>
-                    <ShieldOff size={14} /> Exclure
+              <>
+                {m.kind === "movie" && m.only_on === "jellyfin" && (
+                  <button className="btn-primary text-xs" onClick={() => setIdentifying(m)}>
+                    <ScanSearch size={14} /> Identifier
                   </button>
-                </>
-              )
+                )}
+                {m.excluded ? (
+                  <button className="btn-ghost text-xs" onClick={() => include(m)}>
+                    <ShieldCheck size={14} /> Surveiller à nouveau
+                  </button>
+                ) : (
+                  <>
+                    {(m.candidate_status === "pending" || m.candidate_status === "failed") && (
+                      <button className="btn-danger text-xs" onClick={() => setDeleting([m])}>
+                        <Trash2 size={14} /> Supprimer
+                      </button>
+                    )}
+                    <button className="btn-ghost text-xs" onClick={() => setExcluding(m)}>
+                      <ShieldOff size={14} /> Exclure
+                    </button>
+                  </>
+                )}
+              </>
             }
           />
         ))}
       </div>
       {data && <Pagination page={page} size={data.size} total={data.total} onPage={setPage} />}
       <ExcludeModal media={excluding} onClose={() => setExcluding(null)} onDone={() => { setExcluding(null); void reload(); }} />
+      {identifying && (
+        <IdentifyModal
+          key={identifying.id}
+          media={identifying}
+          onClose={() => setIdentifying(null)}
+          onDone={(r) => {
+            setIdentifying(null);
+            if (r.linked) toast("good", `« ${r.title} » est corrigé dans Jellyfin et associé au film de Plex`);
+            else toast("info", `« ${r.title} » est corrigé dans Jellyfin, mais aucun film de Plex ne correspond`);
+            void reload();
+          }}
+        />
+      )}
       <ConfirmDelete
         items={deleting}
         onClose={() => setDeleting(null)}

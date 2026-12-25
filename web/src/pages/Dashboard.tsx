@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
-import { Pause, Play, RefreshCw, MonitorPlay, Trash2, Clock, Users, HardDrive, Unlink } from "lucide-react";
-import { api } from "../api";
+import { Pause, Play, RefreshCw, MonitorPlay, Trash2, Clock, Users, HardDrive, Unlink, FileX } from "lucide-react";
+import { api, type FilesServer } from "../api";
 import { useApi } from "../hooks";
 import { Badge, Empty, PageHeader, Poster, ServerBadge, useToast } from "../components/ui";
 import { fmtDateTime, fmtDuration, fmtHours, fmtSize } from "../format";
@@ -10,6 +10,8 @@ export default function Dashboard() {
   const { data: stats } = useApi<any>("/stats?days=30", 60_000);
   const { data: job, reload: reloadJob } = useApi<any>("/jobs/status", 5_000);
   const { data: servers } = useApi<any[]>("/servers");
+  const { data: files } = useApi<FilesServer[]>("/files", 60_000);
+  const flagged = files?.reduce((n, s) => n + s.missing + s.partial + s.empty, 0) ?? 0;
   const toast = useToast();
 
   const sync = async () => {
@@ -55,6 +57,16 @@ export default function Dashboard() {
         </div>
       )}
 
+      {flagged > 0 && (
+        <div className="card mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 border-bad/50 p-4 text-sm">
+          <FileX size={18} className="shrink-0 text-red-300" />
+          <span className="font-medium">Fichiers disparus de Jellyfin :</span>
+          <Link to="/library?filter=files" className="text-accent underline">
+            {flagged} fiche(s) à vérifier
+          </Link>
+        </div>
+      )}
+
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Tile icon={<MonitorPlay size={18} />} label="Lectures (30 j)" value={stats?.totals.plays ?? "—"} />
         <Tile icon={<Clock size={18} />} label="Temps de visionnage (30 j)" value={stats ? fmtHours(stats.totals.watchedMs) : "—"} />
@@ -81,6 +93,7 @@ export default function Dashboard() {
                 <span className="font-medium">{s.name}</span>
                 <span className="text-ink-2"> · {s.items} film(s) et série(s) · {s.plays ?? 0} nouvelle(s) lecture(s) importée(s)</span>
                 {s.error && <p className="text-red-300">Bibliothèques : {s.error}</p>}
+                {s.filesError && <p className="text-red-300">Vérification des fichiers : {s.filesError}</p>}
                 {s.historyError && <p className="text-red-300">Historique : {s.historyError}</p>}
               </li>
             ))}

@@ -1,8 +1,15 @@
 import type { ReactNode } from "react";
-import { Eye, EyeOff, ShieldOff, Tv, Film, Unlink } from "lucide-react";
-import type { Media } from "../api";
+import { Eye, EyeOff, ShieldOff, Tv, Film, Unlink, FileX, FileQuestion } from "lucide-react";
+import type { Media, MediaFiles } from "../api";
 import { fmtDate, fmtDays, fmtSize, relative } from "../format";
 import { Badge, Poster, ServerBadge, posterOf } from "./ui";
+
+function FilesBadge({ files }: { files: MediaFiles }) {
+  if (files.state === "missing") return <Badge tone="bad"><FileX size={12} /> Fichiers introuvables</Badge>;
+  if (files.state === "partial") return <Badge tone="bad"><FileX size={12} /> {files.missing} fichier(s) introuvable(s) sur {files.total}</Badge>;
+  if (files.state === "empty") return <Badge tone="warn"><FileQuestion size={12} /> Aucun épisode</Badge>;
+  return <Badge><FileQuestion size={12} /> Fichiers non vérifiables</Badge>;
+}
 
 export function MediaCard({ m, actions, selectable, selected, onSelect }: { m: Media; actions?: ReactNode; selectable?: boolean; selected?: boolean; onSelect?: (v: boolean) => void }) {
   const p = posterOf(m.refs);
@@ -31,6 +38,7 @@ export function MediaCard({ m, actions, selectable, selected, onSelect }: { m: M
               <Unlink size={12} /> Absent de {m.only_on === "plex" ? "Jellyfin" : "Plex"}
             </Badge>
           )}
+          {m.files && <FilesBadge files={m.files} />}
           {m.excluded && <Badge tone="accent"><ShieldOff size={12} /> Exclu</Badge>}
           {m.candidate_status === "pending" && <Badge tone="warn">À valider</Badge>}
           {m.candidate_status === "failed" && <Badge tone="bad">Échec</Badge>}

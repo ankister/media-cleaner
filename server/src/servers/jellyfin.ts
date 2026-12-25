@@ -13,6 +13,15 @@ export function normalizeJellyfinGuids(providerIds: Record<string, string> | und
   return out;
 }
 
+/** Jellyfin's "Scan media library" scheduled task. */
+export interface ScanTask {
+  running: boolean;
+  progress: number | null;
+  lastEnd: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+}
+
 export class JellyfinClient implements MediaServerClient {
   readonly type = "jellyfin" as const;
   private base: string;
@@ -145,6 +154,69 @@ export class JellyfinClient implements MediaServerClient {
     const { item } = await this.getItem(id, kind);
     if (!item.guids.some((g) => wanted.includes(g))) throw new Error("Jellyfin a répondu, mais n'a pas conservé la nouvelle identification");
     return item;
+  }
+
+  /** Folders of each library (library id -> paths), as Jellyfin sees them. */
+  async libraryFolders(): Promise<Map<string, string[]>> {
+    const folders = await this.get<any[]>("/Library/VirtualFolders");
+    return new Map(folders.map((f) => [String(f.ItemId), (f.Locations ?? []) as string[]]));
+  }
+
+  /** File of each movie, folder of each show. */
+  async itemPaths(ids: string[]): Promise<Map<string, string>> {
+    const uid = await this.adminId();
+    const out = new Map<string, string>();
+    for (let i = 0; i < ids.length; i += 100) {
+      const r = await this.get<any>(`/Users/${uid}/Items?Ids=${ids.slice(i, i + 100).join(",")}&Fields=Path&EnableImages=false&EnableUserData=false`);
+      for (const it of r.Items ?? []) if (it.Path) out.set(String(it.Id), it.Path);
+    }
+    return out;
+  }
+
+  /** Files of a show. Episodes that are only announced ("missing episodes") have no path. */
+  async episodePaths(showId: string): Promise<string[]> {
+    const uid = await this.adminId();
+    const episodes = await this.paged(`/Users/${uid}/Items?ParentId=${encodeURIComponent(showId)}&Recursive=true&IncludeItemTypes=Episode&Fields=Path&EnableImages=false&EnableUserData=false`);
+    return episodes.filter((e) => e.Path && e.LocationType !== "Virtual").map((e) => e.Path as string);
+  }
+
+  /** Has Jellyfin look at its own disk: Media Cleaner has no access to the files. */
+  async pathExists(path: string): Promise<boolean> {
+    try {
+      await this.post("/Environment/ValidatePath", { Path: path, ValidateWritable: false }, 60_000);
+      return true;
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 404) return false;
+      throw err;
+    }
+  }
+
+  async folderHasContent(path: string): Promise<boolean> {
+    try {
+      const r = await this.get<any[]>(`/Environment/DirectoryContents?path=${encodeURIComponent(path)}&includeFiles=true&includeDirectories=true`, 60_000);
+      return r.length > 0;
+    } catch (err) {
+      // Jellyfin answers 500 when it cannot read the folder.
+      if (err instanceof HttpError && err.status >= 500) return false;
+      throw err;
+    }
+  }
+
+  async scanTask(): Promise<ScanTask> {
+    const t = (await this.get<any[]>("/ScheduledTasks")).find((x) => x.Key === "RefreshLibrary");
+    if (!t) throw new Error("Tâche d'analyse introuvable sur Jellyfin");
+    const last = t.LastExecutionResult;
+    return {
+      running: t.State !== "Idle",
+      progress: t.CurrentProgressPercentage ?? null,
+      lastEnd: last?.EndTimeUtc ?? null,
+      lastStatus: last?.Status ?? null,
+      lastError: last?.ErrorMessage ?? null,
+    };
+  }
+
+  async startScan() {
+    await httpJson(`${this.base}/Library/Refresh`, { method: "POST", headers: this.headers() });
   }
 
   async getShowSizes(library: Library): Promise<Map<string, number>> {

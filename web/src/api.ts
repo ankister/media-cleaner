@@ -43,6 +43,23 @@ export interface Ref {
   thumb: string | null;
 }
 
+/** Files of a Jellyfin entry that Jellyfin itself no longer finds on its disk. */
+export interface MediaFiles {
+  state: "missing" | "partial" | "empty" | "unverifiable";
+  missing: number;
+  total: number;
+}
+
+export interface FilesServer {
+  id: number;
+  name: string;
+  missing: number;
+  partial: number;
+  empty: number;
+  unverifiable: number;
+  scan: { state: "scanning" | "syncing" | "done" | "error"; progress: number | null; error: string | null } | null;
+}
+
 export interface Media {
   id: number;
   kind: "movie" | "show";
@@ -60,6 +77,7 @@ export interface Media {
   refs: Ref[];
   /** Set when the item is on Plex only or Jellyfin only, while both are configured. */
   only_on: "plex" | "jellyfin" | null;
+  files: MediaFiles | null;
   daysInactive: number | null;
   daysLeft: number | null;
   referenceType: "added" | "watched" | null;

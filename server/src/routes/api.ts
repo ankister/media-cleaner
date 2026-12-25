@@ -7,6 +7,9 @@ import { normalizeServerUrl, type ServerType } from "../servers/types.js";
 import { isSyncRunning, lastReport, syncAll } from "../library/sync.js";
 import { DAY_MS, evaluate, runEvaluation } from "../cleanup/engine.js";
 import { onlyOnColumn, onlyOnSql, presenceComparable, presenceSummary } from "../library/presence.js";
+import { filesFlaggedSql, filesSummary, mediaFiles } from "../library/files.js";
+import { LibraryScans } from "../library/scan.js";
+import { JellyfinClient } from "../servers/jellyfin.js";
 import { identifyApply, identifyInfo, identifySearch } from "../library/identify.js";
 import type { DeletionService } from "../cleanup/deleter.js";
 import type { SessionTracker } from "../tracking/poller.js";
@@ -33,6 +36,7 @@ function int(v: unknown, def: number, min = 0, max = Number.MAX_SAFE_INTEGER) {
 
 export function registerApi(app: FastifyInstance, deps: Deps) {
   const { db, tracker, deleter } = deps;
+  const scans = new LibraryScans(app.log);
 
   app.get("/api/health", async () => ({ ok: true, version: process.env.APP_VERSION ?? "dev" }));
 
@@ -135,6 +139,25 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       return reply.code(502).send({ error: (err as Error).message });
     }
   });
+
+  // Jellyfin's own full scan: it is the one that drops the entries whose files are gone.
+  app.post<{ Params: { id: string } }>("/api/servers/:id/scan", async (req, reply) => {
+    const s = getServer(db, Number(req.params.id));
+    const client = s && clientFor(s);
+    if (!s || !(client instanceof JellyfinClient)) return reply.code(404).send({ error: "Serveur Jellyfin introuvable" });
+    try {
+      await scans.start(s.id, client, async () => {
+        // A sync already running may have read Jellyfin before the end of the scan.
+        if (isSyncRunning()) await syncAll(db, app.log);
+        await deps.runSync();
+      });
+      return { started: true };
+    } catch (err) {
+      return reply.code(502).send({ error: `Analyse impossible : ${(err as Error).message}` });
+    }
+  });
+
+  app.get("/api/files", async () => filesSummary(db).map((s) => ({ ...s, scan: scans.get(s.id) })));
 
   // ---------- Images (proxied so tokens never reach the browser) ----------
   app.get<{ Querystring: { server: string; thumb: string; h?: string } }>("/api/image", async (req, reply) => {
@@ -271,7 +294,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   // ---------- Library ----------
   const mediaSelect = `
     SELECT m.*, c.id AS candidate_id, c.status AS candidate_status, c.keep_until, c.error, ${onlyOnColumn},
-      (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb))
+      (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb,
+             'enabled', s.enabled, 'filesState', r.files_state, 'filesMissing', r.files_missing, 'filesTotal', r.files_total))
          FROM media_refs r JOIN servers s ON s.id = r.server_id WHERE r.media_id = m.id) AS refs
     FROM media_items m
     LEFT JOIN candidates c ON c.id = (SELECT MAX(id) FROM candidates WHERE media_id = m.id)`;
@@ -282,10 +306,12 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const comparable = presenceComparable(db);
     return rows.map((r) => {
       const e = evaluate({ addedAt: r.added_at, lastWatchedAt: r.last_watched_at, excluded: !!r.excluded }, now, thresholdDays);
+      const refs = JSON.parse(r.refs ?? "[]");
       return {
         ...r,
         excluded: !!r.excluded,
-        refs: JSON.parse(r.refs ?? "[]"),
+        refs,
+        files: mediaFiles(refs),
         only_on: comparable ? (r.only_on ?? null) : null,
         daysInactive: e.daysInactive,
         referenceType: e.referenceType,
@@ -312,6 +338,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     if (q.filter === "never") where.push("m.last_watched_at IS NULL");
     if (q.filter === "watched") where.push("m.last_watched_at IS NOT NULL");
     if (q.filter === "pending") where.push("c.status = 'pending'");
+    if (q.filter === "files") where.push(filesFlaggedSql);
     if (["only_plex", "only_jellyfin", "single_server"].includes(q.filter)) {
       // Meaningless until both a Plex and a Jellyfin server are enabled and synced.
       if (!presenceComparable(db)) where.push("0");
@@ -404,7 +431,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const rows = db
       .prepare(
         `SELECT c.id AS candidate_id, c.status AS candidate_status, c.detected_at, c.decided_at, c.keep_until, c.error, m.*, ${onlyOnColumn},
-          (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb))
+          (SELECT json_group_array(json_object('serverId', r.server_id, 'server', s.name, 'type', s.type, 'library', r.library_name, 'thumb', r.thumb,
+             'enabled', s.enabled, 'filesState', r.files_state, 'filesMissing', r.files_missing, 'filesTotal', r.files_total))
              FROM media_refs r JOIN servers s ON s.id = r.server_id WHERE r.media_id = m.id) AS refs
          FROM candidates c JOIN media_items m ON m.id = c.media_id
          WHERE c.status IN (${statuses.map(() => "?").join(",")})

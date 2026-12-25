@@ -100,8 +100,15 @@ export interface IdentifyResult {
   overview: string | null;
   imageUrl: string | null;
   provider: string | null;
-  /** As named by Jellyfin: { Tmdb: "18", Imdb: "tt0119116" }. */
+  /** As named by Jellyfin: { Tmdb: "18", Imdb: "tt0119116" }. Plex does not give them in its search results. */
   providerIds: Record<string, string>;
+  /** Plex's own id of the film ("plex://movie/..."). */
+  guid?: string | null;
+}
+
+export interface MovieDetails {
+  item: LibraryItem;
+  path: string | null;
 }
 
 export interface DiagnosticLine {
@@ -120,6 +127,12 @@ export interface MediaServerClient {
   getShowSizes(library: Library): Promise<Map<string, number>>;
   getWatchData(cursor: number | null): Promise<WatchImport>;
   getSessions(): Promise<LiveSession[]>;
+  /** Current state of one movie, with the path of its file. */
+  getMovie(id: string): Promise<MovieDetails>;
+  /** Asks the server to search its metadata providers, like its own "Identify" / "Fix match" window. */
+  searchMovie(id: string, libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]>;
+  /** Applies a search result on the server and returns the corrected movie. Throws when it did not stick. */
+  applyMovie(id: string, result: IdentifyResult): Promise<LibraryItem>;
   deleteItem(externalId: string): Promise<void>;
   refreshLibrary(libraryId: string): Promise<void>;
   /** Returns an authenticated URL to fetch a poster. Only ever used server-side. */

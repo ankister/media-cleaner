@@ -21,10 +21,17 @@ const catalogue: [string, number, "movie" | "show", string, number, number | nul
   ["Uniquement sur Plex", 2018, "movie", "tt0000005", 200, null, null],
   ["Uniquement sur Jellyfin", 2021, "show", "tt0000006", 150, null, null],
   ["Le Cinquième Élément", 1997, "movie", "tt0119116", 420, 40, null],
+  ["Le Prestige", 2006, "movie", "tt0482571", 500, null, 25],
 ];
 
 // Same file as the last entry, but Jellyfin took it for another film until "Identify" is used.
 const misidentified = new Map([[9, { Name: "Le Cinquième Pouvoir", ProductionYear: 2013, ProviderIds: { Imdb: "tt1837703", Tmdb: "162903" } as Record<string, string> }]]);
+// The other way round: Plex took the last entry for another film.
+const plexMatches = [
+  { guid: "plex://movie/prestige", name: "Le Prestige", year: 2006, score: 100, imdb: "tt0482571", summary: "À Londres, deux magiciens rivaux cherchent à percer les secrets l'un de l'autre." },
+  { guid: "plex://movie/illusionniste", name: "L'Illusionniste", year: 2006, score: 82, imdb: "tt0443543", summary: "À Vienne, un magicien retrouve la femme qu'il aimait enfant." },
+];
+let plexMatch = plexMatches[1];
 const remoteResults = [
   { Name: "Le Cinquième Élément", ProductionYear: 1997, ProviderIds: { Tmdb: "18", Imdb: "tt0119116" }, Overview: "Au XXIIIe siècle, un chauffeur de taxi new-yorkais se retrouve chargé de protéger une jeune femme dont dépend la survie de l'humanité." },
   { Name: "Le Cinquième Pouvoir", ProductionYear: 2013, ProviderIds: { Tmdb: "162903", Imdb: "tt1837703" }, Overview: "Les débuts de WikiLeaks et la relation entre ses deux fondateurs." },
@@ -50,6 +57,8 @@ function send(res: http.ServerResponse, code: number, body?: unknown) {
   res.writeHead(code, { "Content-Type": "application/json" });
   res.end(body === undefined ? "" : JSON.stringify(body));
 }
+
+const plexIdentity = (i: number) => (i === 10 ? { title: plexMatch.name, year: plexMatch.year, guid: plexMatch.guid, Guid: [{ id: `imdb://${plexMatch.imdb}` }] } : {});
 
 const plex = http.createServer((req, res) => {
   const url = new URL(req.url!, "http://x");
@@ -89,6 +98,7 @@ const plex = http.createServer((req, res) => {
         thumb: `/library/metadata/${plexId(i)}/thumb/1`,
         Guid: [{ id: `imdb://${c[3]}` }],
         Media: kind === "movie" ? [{ Part: [{ size: 4_500_000_000 + i * 1e8 }] }] : undefined,
+        ...plexIdentity(i),
       }));
     return send(res, 200, { MediaContainer: { size: Metadata.length, totalSize: Metadata.length, Metadata } });
   }
@@ -116,7 +126,23 @@ const plex = http.createServer((req, res) => {
         ],
       },
     });
+  if (p === `/library/metadata/${plexId(10)}/matches`) return send(res, 200, { MediaContainer: { SearchResult: plexMatches } });
+  if (p === `/library/metadata/${plexId(10)}/match` && req.method === "PUT") {
+    plexMatch = plexMatches.find((m) => m.guid === url.searchParams.get("guid")) ?? plexMatch;
+    console.log(`[plex] match -> ${plexMatch.name}`);
+    return send(res, 200);
+  }
   const d = p.match(/^\/library\/metadata\/(\d+)$/);
+  if (d && req.method === "GET") {
+    const i = Number(d[1]) - 1000;
+    const c = catalogue[i];
+    if (!c) return send(res, 404, { error: "not found" });
+    return send(res, 200, {
+      MediaContainer: {
+        Metadata: [{ ratingKey: d[1], type: c[2], title: c[0], year: c[1], addedAt: sec(now - c[4] * DAY), Guid: [{ id: `imdb://${c[3]}` }], Media: [{ Part: [{ file: `/films/${c[0]} (${c[1]})/${c[0]} (${c[1]}).mkv`, size: 4_500_000_000 + i * 1e8 }] }], ...plexIdentity(i) }],
+      },
+    });
+  }
   if (d && req.method === "DELETE") {
     deleted.plex.add(d[1]);
     console.log(`[plex] DELETE ${d[1]}`);

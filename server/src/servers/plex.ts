@@ -1,4 +1,4 @@
-import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type MovieDetails, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 
@@ -26,6 +26,7 @@ export class PlexClient implements MediaServerClient {
   constructor(
     url: string,
     private token: string,
+    private matchWaitMs = 45_000,
   ) {
     this.base = trimUrl(url);
   }
@@ -68,34 +69,94 @@ export class PlexClient implements MediaServerClient {
       const meta: any[] = r.MediaContainer?.Metadata ?? [];
       for (const m of meta) {
         if (m.type !== "movie" && m.type !== "show") continue;
-        const guids = new Set<string>();
-        for (const g of m.Guid ?? []) {
-          const n = normalizePlexGuid(g.id);
-          if (n) guids.add(n);
-        }
-        if (m.guid) {
-          const n = normalizePlexGuid(m.guid);
-          if (n) guids.add(n);
-        }
-        let size: number | null = null;
-        for (const media of m.Media ?? []) for (const p of media.Part ?? []) if (p.size) size = (size ?? 0) + Number(p.size);
-        items.push({
-          externalId: String(m.ratingKey),
-          kind: m.type,
-          title: m.title,
-          year: m.year ?? null,
-          addedAt: m.addedAt ? m.addedAt * 1000 : null,
-          guids: [...guids],
-          sizeBytes: size,
-          thumb: m.thumb ?? null,
-          lastViewedAt: m.lastViewedAt ? m.lastViewedAt * 1000 : null,
-        });
+        items.push(this.toItem(m));
       }
       // totalSize is not always present: only stop on a short page or when the known total is reached.
       const total = r.MediaContainer?.totalSize;
       if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
     return items;
+  }
+
+  private toItem(m: any): LibraryItem {
+    const guids = new Set<string>();
+    for (const g of m.Guid ?? []) {
+      const n = normalizePlexGuid(g.id);
+      if (n) guids.add(n);
+    }
+    if (m.guid) {
+      const n = normalizePlexGuid(m.guid);
+      if (n) guids.add(n);
+    }
+    let size: number | null = null;
+    for (const media of m.Media ?? []) for (const p of media.Part ?? []) if (p.size) size = (size ?? 0) + Number(p.size);
+    return {
+      externalId: String(m.ratingKey),
+      kind: m.type,
+      title: m.title,
+      year: m.year ?? null,
+      addedAt: m.addedAt ? m.addedAt * 1000 : null,
+      guids: [...guids],
+      sizeBytes: size,
+      thumb: m.thumb ?? null,
+      lastViewedAt: m.lastViewedAt ? m.lastViewedAt * 1000 : null,
+    };
+  }
+
+  private async metadata(id: string): Promise<any> {
+    const r = await this.get<any>(`/library/metadata/${encodeURIComponent(id)}?includeGuids=1`);
+    const m = r.MediaContainer?.Metadata?.[0];
+    if (!m) throw new Error("Film introuvable sur Plex");
+    return m;
+  }
+
+  async getMovie(id: string): Promise<MovieDetails> {
+    const m = await this.metadata(id);
+    return { item: this.toItem(m), path: m.Media?.[0]?.Part?.[0]?.file ?? null };
+  }
+
+  /** Same search as Plex's own "Fix match" window, which accepts "imdb-tt…" and "tmdb-…" as a title. */
+  async searchMovie(id: string, libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
+    const sections = await this.get<any>("/library/sections");
+    const section = (sections.MediaContainer?.Directory ?? []).find((d: any) => String(d.key) === libraryId);
+    const byId = query.imdb ? `imdb-${query.imdb}` : query.tmdb ? `tmdb-${query.tmdb}` : null;
+    const params = new URLSearchParams({ manual: "1", title: byId ?? query.title, year: byId || !query.year ? "" : String(query.year) });
+    if (section?.agent) params.set("agent", section.agent);
+    if (section?.language) params.set("language", section.language);
+    const r = await this.get<any>(`/library/metadata/${encodeURIComponent(id)}/matches?${params}`, undefined, 60_000);
+    return (r.MediaContainer?.SearchResult ?? [])
+      .filter((x: any) => x.guid)
+      .map((x: any) => ({
+        title: x.name ?? "?",
+        year: Number(x.year) || null,
+        overview: x.summary ?? null,
+        imageUrl: /^https?:/.test(x.thumb ?? "") ? x.thumb : null,
+        provider: null,
+        providerIds: {},
+        guid: String(x.guid),
+      }));
+  }
+
+  /** Plex may answer before it has downloaded the new metadata: wait until the external ids have changed. */
+  async applyMovie(id: string, r: IdentifyResult): Promise<LibraryItem> {
+    if (!r.guid) throw new Error("Ce résultat n'a pas d'identifiant Plex");
+    const bare = (guid: unknown) => String(guid ?? "").split("?")[0];
+    const ids = (m: any) => this.toItem(m).guids.sort().join();
+    const before = await this.metadata(id);
+    const params = new URLSearchParams({ guid: r.guid, name: r.title });
+    await httpJson(`${this.base}/library/metadata/${encodeURIComponent(id)}/match?${params}`, { method: "PUT", headers: this.headers(), timeoutMs: 120_000 });
+    const same = bare(before.guid) === bare(r.guid);
+    const deadline = Date.now() + this.matchWaitMs;
+    for (;;) {
+      const m = await this.metadata(id);
+      const matched = bare(m.guid) === bare(r.guid);
+      if (matched && (same || (ids(m) && ids(m) !== ids(before)))) return this.toItem(m);
+      if (Date.now() >= deadline) {
+        if (!matched) throw new Error("Plex a répondu, mais n'a pas conservé la nouvelle identification");
+        throw new Error("Plex télécharge encore les informations du film. L'association se fera à la prochaine synchronisation");
+      }
+      await new Promise((res) => setTimeout(res, Math.min(1000, this.matchWaitMs)));
+    }
   }
 
   async getShowSizes(library: Library): Promise<Map<string, number>> {

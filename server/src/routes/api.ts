@@ -349,7 +349,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     return { ok: true };
   });
 
-  // ---------- Identification of the films found on Jellyfin only ----------
+  // ---------- Identification of the films found on a single server ----------
   const text = (v: unknown, max = 300) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
   const year = (v: unknown) => (Number.isInteger(v) && Number(v) >= 1870 && Number(v) <= 2100 ? Number(v) : null);
 
@@ -378,7 +378,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const b = (req.body ?? {}) as any;
     const title = text(b.title);
     const providerIds = Object.fromEntries(Object.entries(b.providerIds ?? {}).filter(([, v]) => text(v, 100))) as Record<string, string>;
-    if (!title || !Object.keys(providerIds).length) return reply.code(400).send({ error: "Résultat invalide" });
+    const guid = text(b.guid);
+    if (!title || (!guid && !Object.keys(providerIds).length)) return reply.code(400).send({ error: "Résultat invalide" });
     try {
       return await identifyApply(db, Number(req.params.id), {
         title,
@@ -387,10 +388,11 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
         imageUrl: text(b.imageUrl, 1000),
         provider: text(b.provider),
         providerIds,
+        guid,
       });
     } catch (err) {
       const e = err as Error;
-      const message = e.name === "TimeoutError" ? "Jellyfin met trop de temps à répondre. La correction peut encore aboutir : lancez une synchronisation dans quelques minutes" : e.message;
+      const message = e.name === "TimeoutError" ? "Le serveur met trop de temps à répondre. La correction peut encore aboutir : lancez une synchronisation dans quelques minutes" : e.message;
       return reply.code(502).send({ error: `Identification impossible : ${message}` });
     }
   });

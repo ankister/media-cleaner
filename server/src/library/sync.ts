@@ -47,11 +47,10 @@ export function upsertItem(db: DB, serverId: number, lib: { id: string; name: st
     db.prepare(
       `UPDATE media_items SET
          added_at = CASE WHEN added_at IS NULL OR (@added IS NOT NULL AND @added < added_at) THEN @added ELSE added_at END,
-         size_bytes = COALESCE(@size, size_bytes),
          year = COALESCE(year, @year),
          updated_at = @now
        WHERE id = @id`,
-    ).run({ added: item.addedAt, size: item.sizeBytes, year: item.year, now, id: mediaId });
+    ).run({ added: item.addedAt, year: item.year, now, id: mediaId });
   }
 
   const addGuid = db.prepare("INSERT OR IGNORE INTO media_guids (guid, media_id) VALUES (?, ?)");
@@ -59,15 +58,27 @@ export function upsertItem(db: DB, serverId: number, lib: { id: string; name: st
 
   if (ref) {
     db.prepare(
-      "UPDATE media_refs SET media_id = ?, library_id = ?, library_name = ?, thumb = ?, added_at = ?, last_seen_at = ? WHERE id = ?",
-    ).run(mediaId, lib.id, lib.name, item.thumb, item.addedAt, now, ref.id);
+      "UPDATE media_refs SET media_id = ?, library_id = ?, library_name = ?, thumb = ?, added_at = ?, size_bytes = COALESCE(?, size_bytes), last_seen_at = ? WHERE id = ?",
+    ).run(mediaId, lib.id, lib.name, item.thumb, item.addedAt, item.sizeBytes, now, ref.id);
   } else {
     db.prepare(
-      "INSERT INTO media_refs (media_id, server_id, external_id, library_id, library_name, thumb, added_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-    ).run(mediaId, serverId, item.externalId, lib.id, lib.name, item.thumb, item.addedAt, now);
+      "INSERT INTO media_refs (media_id, server_id, external_id, library_id, library_name, thumb, added_at, size_bytes, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(mediaId, serverId, item.externalId, lib.id, lib.name, item.thumb, item.addedAt, item.sizeBytes, now);
   }
   if (item.lastViewedAt) upsertMark(db, serverId, ITEM_LEVEL_USER, item.externalId, item.lastViewedAt);
   return mediaId;
+}
+
+/**
+ * Disk usage of each media. Plex and Jellyfin read the same files, so servers are not added up:
+ * entries of one server are summed (e.g. HD and 4K libraries), then the largest server total is kept.
+ */
+export function recomputeSizes(db: DB) {
+  db.prepare(
+    `WITH per_server AS (SELECT media_id, SUM(size_bytes) AS total FROM media_refs GROUP BY media_id, server_id),
+          sizes AS (SELECT media_id, MAX(total) AS total FROM per_server GROUP BY media_id)
+     UPDATE media_items SET size_bytes = sizes.total FROM sizes WHERE sizes.media_id = media_items.id AND sizes.total IS NOT NULL`,
+  ).run();
 }
 
 export function upsertMark(db: DB, serverId: number, userId: string, itemId: string, playedAt: number) {
@@ -178,6 +189,15 @@ async function syncLibraries(db: DB, server: ServerRow, now: number, log: Fastif
   let count = 0;
   for (const lib of libraries) {
     const items = await client.getItems(lib);
+    if (lib.kind === "show") {
+      // Sizes are informative only: a failure keeps the previous ones and must not fail the sync.
+      try {
+        const sizes = await client.getShowSizes(lib);
+        for (const item of items) item.sizeBytes = sizes.get(item.externalId) ?? 0;
+      } catch (err) {
+        log.warn({ err, server: server.name, library: lib.name }, "show sizes unavailable");
+      }
+    }
     db.transaction(() => {
       for (const item of items) upsertItem(db, server.id, lib, item, now);
       db.prepare("DELETE FROM media_refs WHERE server_id = ? AND library_id = ? AND last_seen_at < ?").run(server.id, lib.id, now);
@@ -191,6 +211,7 @@ async function syncLibraries(db: DB, server: ServerRow, now: number, log: Fastif
     server.id,
     ...ids,
   );
+  recomputeSizes(db);
   return count;
 }
 

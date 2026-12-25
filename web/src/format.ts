@@ -26,7 +26,7 @@ export function fmtSize(bytes: number | null | undefined) {
     v /= 1024;
     i++;
   }
-  return `${v.toFixed(v >= 100 || i < 2 ? 0 : 1)} ${units[i]}`;
+  return `${v.toFixed(v >= 100 || i < 2 ? 0 : 1).replace(".", ",")} ${units[i]}`;
 }
 
 export function fmtDays(days: number | null | undefined) {

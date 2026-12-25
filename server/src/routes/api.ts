@@ -320,17 +320,16 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       recent: "COALESCE(m.last_watched_at, m.added_at) DESC",
       title: "m.title COLLATE NOCASE ASC",
       added: "m.added_at DESC",
-      size: "m.size_bytes DESC NULLS LAST",
+      size: "NULLIF(m.size_bytes, 0) DESC NULLS LAST, m.title COLLATE NOCASE ASC",
+      size_asc: "NULLIF(m.size_bytes, 0) ASC NULLS LAST, m.title COLLATE NOCASE ASC",
     };
     const order = sorts[q.sort] ?? sorts.inactive;
     const w = `WHERE ${where.join(" AND ")}`;
-    const total = (
-      db
-        .prepare(`SELECT COUNT(*) AS n FROM media_items m LEFT JOIN candidates c ON c.id = (SELECT MAX(id) FROM candidates WHERE media_id = m.id) ${w}`)
-        .get(params) as { n: number }
-    ).n;
+    const { n: total, bytes: totalBytes } = db
+      .prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(m.size_bytes), 0) AS bytes FROM media_items m LEFT JOIN candidates c ON c.id = (SELECT MAX(id) FROM candidates WHERE media_id = m.id) ${w}`)
+      .get(params) as { n: number; bytes: number };
     const rows = db.prepare(`${mediaSelect} ${w} ORDER BY ${order} LIMIT @limit OFFSET @offset`).all({ ...params, limit: size, offset: (page - 1) * size });
-    return { total, page, size, rows: decorate(rows) };
+    return { total, totalBytes, page, size, rows: decorate(rows) };
   });
 
   app.post<{ Params: { id: string }; Body: { reason?: string } }>("/api/media/:id/exclude", async (req) => {

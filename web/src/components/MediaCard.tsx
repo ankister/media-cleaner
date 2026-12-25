@@ -48,12 +48,8 @@ export function MediaCard({ m, actions, selectable, selected, onSelect }: { m: M
             {m.referenceType === "watched" ? <Eye size={12} className="text-ink-2" /> : <EyeOff size={12} className="text-ink-2" />}
             {fmtDays(m.daysInactive)}
           </dd>
-          {m.size_bytes ? (
-            <>
-              <dt className="text-ink-2">Taille</dt>
-              <dd className="truncate">{fmtSize(m.size_bytes)}</dd>
-            </>
-          ) : null}
+          <dt className="text-ink-2">Taille</dt>
+          <dd className="truncate font-medium">{m.size_bytes ? fmtSize(m.size_bytes) : "inconnue"}</dd>
         </dl>
         {!m.excluded && m.daysLeft !== null && m.candidate_status !== "pending" && !(m.candidate_status === "kept" && (m.keep_until ?? 0) > Date.now()) && (
           <p className={`mt-1 text-xs ${m.daysLeft === 0 ? "text-yellow-300" : "text-ink-2"}`}>

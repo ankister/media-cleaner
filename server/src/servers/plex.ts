@@ -1,4 +1,4 @@
-import { httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 
@@ -40,8 +40,8 @@ export class PlexClient implements MediaServerClient {
     };
   }
 
-  private get<T>(path: string, extra?: Record<string, string>) {
-    return httpJson<T>(`${this.base}${path}`, { headers: this.headers(extra) });
+  private get<T>(path: string, extra?: Record<string, string>, timeoutMs?: number) {
+    return httpJson<T>(`${this.base}${path}`, { headers: this.headers(extra), timeoutMs });
   }
 
   async testConnection() {
@@ -96,6 +96,27 @@ export class PlexClient implements MediaServerClient {
       if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
     return items;
+  }
+
+  async getShowSizes(library: Library): Promise<Map<string, number>> {
+    const sizes = new ShowSizes();
+    for (let start = 0; ; start += PAGE) {
+      // type=4: episodes
+      const r = await this.get<any>(
+        `/library/sections/${library.id}/all?type=4`,
+        { "X-Plex-Container-Start": String(start), "X-Plex-Container-Size": String(PAGE) },
+        120_000,
+      );
+      const meta: any[] = r.MediaContainer?.Metadata ?? [];
+      for (const e of meta) {
+        const show = e.grandparentRatingKey ? String(e.grandparentRatingKey) : idFromKey(e.grandparentKey);
+        if (!show) continue;
+        for (const media of e.Media ?? []) for (const p of media.Part ?? []) sizes.add(show, p.file ?? null, p.size);
+      }
+      const total = r.MediaContainer?.totalSize;
+      if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
+    }
+    return sizes.totals;
   }
 
   private async getAccounts() {

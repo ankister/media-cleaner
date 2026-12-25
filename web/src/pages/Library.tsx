@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import { Clapperboard, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { ConfirmDelete } from "./Cleanup";
 import { api, type Media } from "../api";
+import { fmtSize } from "../format";
 import { useApi } from "../hooks";
 import { Empty, ErrorBox, Modal, PageHeader, Pagination, useToast } from "../components/ui";
 import { MediaCard } from "../components/MediaCard";
@@ -18,7 +19,7 @@ export default function Library() {
   if (q) params.set("q", q);
   if (kind) params.set("kind", kind);
   if (filter) params.set("filter", filter);
-  const { data, error, reload } = useApi<{ total: number; size: number; rows: Media[] }>(`/media?${params}`);
+  const { data, error, reload } = useApi<{ total: number; totalBytes: number; size: number; rows: Media[] }>(`/media?${params}`);
   const [excluding, setExcluding] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media[] | null>(null);
   const toast = useToast();
@@ -31,7 +32,7 @@ export default function Library() {
 
   return (
     <div>
-      <PageHeader title="Médiathèque" subtitle={data ? `${data.total} film(s) et série(s) surveillés. La musique n'est pas prise en compte.` : undefined} />
+      <PageHeader title="Médiathèque" subtitle={data ? `${data.total} film(s) et série(s) surveillés${data.totalBytes ? ` · ${fmtSize(data.totalBytes)} sur le disque` : ""}. La musique n'est pas prise en compte.` : undefined} />
       <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input className="input" placeholder="Rechercher un titre" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <select className="input" value={kind} onChange={(e) => { setKind(e.target.value); setPage(1); }}>
@@ -49,12 +50,13 @@ export default function Library() {
           <option value="only_plex">Uniquement sur Plex</option>
           <option value="only_jellyfin">Uniquement sur Jellyfin</option>
         </select>
-        <select className="input" value={sort} onChange={(e) => setSort(e.target.value)}>
+        <select className="input" value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
           <option value="inactive">Inactifs depuis le plus longtemps</option>
           <option value="recent">Vus ou ajoutés récemment</option>
           <option value="title">Titre</option>
           <option value="added">Date d'ajout</option>
-          <option value="size">Taille</option>
+          <option value="size">Taille (les plus gros d'abord)</option>
+          <option value="size_asc">Taille (les plus petits d'abord)</option>
         </select>
       </div>
       {error && <ErrorBox message={error} />}

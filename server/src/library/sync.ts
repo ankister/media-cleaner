@@ -2,6 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { DB } from "../db.js";
 import { clientFor, listServers } from "../servers/registry.js";
 import type { LibraryItem, ServerRow, WatchImport } from "../servers/types.js";
+import { checkServerFiles } from "./files.js";
 import { runEvaluation, type NewCandidate } from "../cleanup/engine.js";
 
 /** Plex reports the owner's own lastViewedAt on each item; we keep it under this pseudo user. */
@@ -240,7 +241,7 @@ export function updateRemoved(db: DB, now: number) {
 export interface SyncReport {
   startedAt: number;
   finishedAt: number;
-  servers: { id: number; name: string; items: number; marks: number; plays: number; error?: string; historyError?: string }[];
+  servers: { id: number; name: string; items: number; marks: number; plays: number; error?: string; historyError?: string; filesError?: string }[];
   newCandidates: NewCandidate[];
 }
 
@@ -333,6 +334,17 @@ export function syncAll(db: DB, log: FastifyBaseLogger): Promise<SyncReport> {
     }
     updateRemoved(db, now);
     recomputeLastWatched(db);
+    // Once every server is read: the check relies on what Plex has. Informative only, like the sizes.
+    for (const server of listServers(db, true)) {
+      const entry = report.servers.find((s) => s.id === server.id);
+      if (!entry || entry.error) continue;
+      try {
+        await checkServerFiles(db, server, log);
+      } catch (err) {
+        log.warn({ err, server: server.name }, "files check failed");
+        entry.filesError = (err as Error).message;
+      }
+    }
     // Do not evaluate on partial data: a failed server could hide recent plays.
     if (report.servers.length > 0 && report.servers.every((s) => !s.error && !s.historyError)) report.newCandidates = runEvaluation(db, now);
     report.finishedAt = Date.now();

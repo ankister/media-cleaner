@@ -22,6 +22,10 @@ const catalogue: [string, number, "movie" | "show", string, number, number | nul
   ["Uniquement sur Jellyfin", 2021, "show", "tt0000006", 150, null, null],
   ["Le Cinquième Élément", 1997, "movie", "tt0119116", 420, 40, null],
   ["Le Prestige", 2006, "movie", "tt0482571", 500, null, 25],
+  ["Film effacé du disque", 2020, "movie", "tt0000007", 300, null, null],
+  ["Série effacée du disque", 2024, "show", "tt0000008", 280, null, null],
+  ["Série sans épisode", 2022, "show", "tt0000009", 260, null, null],
+  ["Série incomplète", 2023, "show", "tt0000010", 240, null, null],
 ];
 
 // Same file as the last entry, but Jellyfin took it for another film until "Identify" is used.
@@ -43,6 +47,27 @@ const jfId = (i: number) => `a${String(i).padStart(31, "0")}`;
 // The last two entries exist on a single server, to exercise the "present on one server only" check.
 deleted.jellyfin.add(jfId(7));
 deleted.plex.add(plexId(8));
+
+// Jellyfin-only entries whose files are (partly) gone. A library scan drops the first two, as Jellyfin does.
+const GONE = { movie: 11, show: 12, empty: 13, partial: 14 };
+for (const i of Object.values(GONE)) deleted.plex.add(plexId(i));
+const jfPath = (i: number) => (catalogue[i][2] === "movie" ? `/films/${catalogue[i][0]} (${catalogue[i][1]})/${catalogue[i][0]} (${catalogue[i][1]}).mkv` : `/tv/${catalogue[i][0]}`);
+const goneFiles = new Set([jfPath(GONE.movie), jfPath(GONE.show), ...Array.from({ length: 9 }, (_, n) => `${jfPath(GONE.show)}/${n}.mkv`), `${jfPath(GONE.partial)}/2.mkv`, `${jfPath(GONE.partial)}/5.mkv`]);
+const unmounted = process.env.MOCK_UNMOUNTED === "1"; // the library folders look empty
+const scan = { startedAt: 0, lastEnd: iso(now - DAY) };
+const SCAN_MS = Number(process.env.MOCK_SCAN_MS ?? 8000);
+function scanTask() {
+  const elapsed = Date.now() - scan.startedAt;
+  if (scan.startedAt && elapsed >= SCAN_MS) {
+    Object.assign(scan, { startedAt: 0, lastEnd: iso(Date.now()) });
+    if (!unmounted) for (const i of [GONE.movie, GONE.show]) deleted.jellyfin.add(jfId(i));
+  }
+  const running = scan.startedAt > 0;
+  return {
+    Id: "scan", Key: "RefreshLibrary", Name: "Scan Media Library", State: running ? "Running" : "Idle",
+    CurrentProgressPercentage: running ? (elapsed / SCAN_MS) * 100 : undefined, LastExecutionResult: { EndTimeUtc: scan.lastEnd, Status: "Completed" },
+  };
+}
 
 /** 10 episodes per show; the last two share one file, which must be counted once. */
 function episodes(gone: Set<string>, showId: (i: number) => string) {
@@ -168,8 +193,8 @@ const jellyfin = http.createServer((req, res) => {
   if (p === "/Users") return send(res, 200, users);
   if (p === "/Library/VirtualFolders")
     return send(res, 200, [
-      { Name: "Films", ItemId: "libmovies", CollectionType: "movies" },
-      { Name: "Séries", ItemId: "libshows", CollectionType: "tvshows" },
+      { Name: "Films", ItemId: "libmovies", CollectionType: "movies", Locations: ["/films"] },
+      { Name: "Séries", ItemId: "libshows", CollectionType: "tvshows", Locations: ["/tv"] },
       { Name: "Musique", ItemId: "libmusic", CollectionType: "music" },
     ]);
   const items = p.match(/^\/Users\/(u\d)\/Items$/);
@@ -188,7 +213,10 @@ const jellyfin = http.createServer((req, res) => {
       return send(res, 200, { Items, TotalRecordCount: Items.length });
     }
     if (url.searchParams.get("IncludeItemTypes") === "Episode") {
-      const all = episodes(deleted.jellyfin, jfId).map((e) => ({ Id: e.id, Type: "Episode", SeriesId: e.show, MediaSources: [{ Path: e.file, Size: e.size }] }));
+      const parent = url.searchParams.get("ParentId")!;
+      const all = episodes(deleted.jellyfin, jfId)
+        .filter((e) => e.show !== jfId(GONE.empty) && (parent === "libshows" || parent === e.show))
+        .map((e) => ({ Id: e.id, Type: "Episode", SeriesId: e.show, Path: e.file, LocationType: "FileSystem", MediaSources: [{ Path: e.file, Size: e.size }] }));
       const start = Number(url.searchParams.get("StartIndex") ?? 0);
       return send(res, 200, { Items: all.slice(start, start + Number(url.searchParams.get("Limit") ?? 500)), TotalRecordCount: all.length });
     }
@@ -206,6 +234,19 @@ const jellyfin = http.createServer((req, res) => {
       }));
     for (const it of Items) Object.assign(it, misidentified.get(Number(it.Id.slice(1))));
     return send(res, 200, { Items, TotalRecordCount: Items.length });
+  }
+  if (p === "/Environment/ValidatePath" && req.method === "POST") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => send(res, goneFiles.has(JSON.parse(body).Path) ? 404 : 204));
+    return;
+  }
+  if (p === "/Environment/DirectoryContents") return send(res, 200, unmounted ? [] : [{ Name: "x", Path: `${url.searchParams.get("path")}/x`, Type: "Directory" }]);
+  if (p === "/ScheduledTasks") return send(res, 200, [scanTask()]);
+  if (p === "/Library/Refresh" && req.method === "POST") {
+    scan.startedAt = Date.now();
+    console.log("[jellyfin] library scan");
+    return send(res, 204);
   }
   if (p === "/Sessions")
     return send(res, 200, [
@@ -267,7 +308,7 @@ const jellyfin = http.createServer((req, res) => {
     const Items = ids.flatMap((id) => {
       if (id === "ep5") return [{ Id: "ep5", Type: "Episode", Name: "Heat", SeriesName: "Kaamelott", SeriesId: jfId(5), ParentIndexNumber: 1, IndexNumber: 1 }];
       const i = catalogue.findIndex((_, k) => jfId(k) === id);
-      return i >= 0 ? [{ Id: id, Type: "Movie", Name: catalogue[i][0], ProductionYear: catalogue[i][1], DateCreated: iso(now - (catalogue[i][4] - 2) * DAY), ProviderIds: { Imdb: catalogue[i][3] }, Path: `/films/${catalogue[i][0]} (${catalogue[i][1]})/${catalogue[i][0]} (${catalogue[i][1]}).mkv`, MediaSources: [{ Size: 4_500_000_000 + i * 1e8 }], ...misidentified.get(i) }] : [];
+      return i >= 0 ? [{ Id: id, Type: "Movie", Name: catalogue[i][0], ProductionYear: catalogue[i][1], DateCreated: iso(now - (catalogue[i][4] - 2) * DAY), ProviderIds: { Imdb: catalogue[i][3] }, Path: jfPath(i), MediaSources: [{ Size: 4_500_000_000 + i * 1e8 }], ...misidentified.get(i) }] : [];
     });
     return send(res, 200, { Items, TotalRecordCount: Items.length });
   }

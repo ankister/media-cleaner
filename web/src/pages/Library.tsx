@@ -7,6 +7,7 @@ import { api, type Media } from "../api";
 import { fmtSize } from "../format";
 import { useApi } from "../hooks";
 import { Empty, ErrorBox, Modal, PageHeader, Pagination, useToast } from "../components/ui";
+import { MissingFiles } from "../components/MissingFiles";
 import { MediaCard } from "../components/MediaCard";
 
 export default function Library() {
@@ -51,6 +52,7 @@ export default function Library() {
           <option value="single_server">Sur un seul serveur</option>
           <option value="only_plex">Uniquement sur Plex</option>
           <option value="only_jellyfin">Uniquement sur Jellyfin</option>
+          <option value="files">Fichiers disparus de Jellyfin</option>
         </select>
         <select className="input" value={sort} onChange={(e) => { setSort(e.target.value); setPage(1); }}>
           <option value="inactive">Inactifs depuis le plus longtemps</option>
@@ -61,10 +63,11 @@ export default function Library() {
           <option value="size_asc">Taille (les plus petits d'abord)</option>
         </select>
       </div>
+      <MissingFiles filtered={filter === "files"} onShow={() => { setFilter("files"); setPage(1); }} onChanged={reload} />
       {error && <ErrorBox message={error} />}
       {data && data.rows.length === 0 && (
         <Empty icon={<Clapperboard size={28} />} title="Aucun média">
-          Les médias apparaissent après la première synchronisation des serveurs.
+          {filter === "files" ? "Aucune fiche à signaler à la dernière synchronisation." : "Les médias apparaissent après la première synchronisation des serveurs."}
         </Empty>
       )}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
@@ -74,7 +77,7 @@ export default function Library() {
             m={m}
             actions={
               <>
-                {m.only_on && (
+                {m.only_on && m.files?.state !== "missing" && m.files?.state !== "empty" && (
                   <button className="btn-primary text-xs" onClick={() => setIdentifying(m)}>
                     <ScanSearch size={14} /> Identifier
                   </button>

@@ -165,6 +165,12 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE media_refs ADD COLUMN size_bytes INTEGER;
   `,
+  // v4: whether the files of a Jellyfin entry still exist (see library/files.ts).
+  `
+  ALTER TABLE media_refs ADD COLUMN files_state TEXT;
+  ALTER TABLE media_refs ADD COLUMN files_missing INTEGER;
+  ALTER TABLE media_refs ADD COLUMN files_total INTEGER;
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {

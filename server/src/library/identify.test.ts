@@ -2,6 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { openDb } from "../db.js";
+import { PlexClient } from "../servers/plex.js";
 import type { LibraryItem } from "../servers/types.js";
 import { guessFromPath, identifyApply, identifySearch } from "./identify.js";
 import { updateRemoved, upsertItem } from "./sync.js";
@@ -90,13 +91,52 @@ describe("identify through Jellyfin", () => {
     try {
       const { db, plex, jelly } = setup(`http://127.0.0.1:${(api.address() as AddressInfo).port}`);
       const results = await identifySearch(db, jelly, { title: "Bon", year: 2020, imdb: null, tmdb: null });
-      expect(results.map((r) => r.onPlex)).toEqual([false, true]);
+      expect(results.map((r) => r.onOther)).toEqual([false, true]);
       expect(calls[0].body).toEqual({ ItemId: "j", SearchInfo: { Name: "Bon", Year: 2020, ProviderIds: {} } });
       await expect(identifyApply(db, jelly, results[1])).rejects.toThrow("n'a pas conservé");
       ignore = false;
       expect(await identifyApply(db, jelly, results[1])).toEqual({ title: "Bon film", year: 2020, linked: true });
       expect((db.prepare("SELECT media_id FROM media_refs WHERE external_id = 'j'").get() as any).media_id).toBe(plex);
-      await expect(identifyApply(db, plex, results[1])).rejects.toThrow("uniquement sur Jellyfin");
+      await expect(identifyApply(db, plex, results[1])).rejects.toThrow("un seul serveur");
+    } finally {
+      api.close();
+    }
+  });
+});
+
+describe("identify through Plex", () => {
+  it("searches by id, waits for the new metadata, then merges with Jellyfin", async () => {
+    const calls: string[] = [];
+    let guid = "plex://movie/wrong";
+    let polls = 0;
+    let ignore = true;
+    const api = http.createServer((req, res) => {
+      const url = new URL(req.url!, "http://x");
+      calls.push(`${req.method} ${url.pathname}?${url.searchParams}`);
+      const json = (c: unknown) => res.end(JSON.stringify({ MediaContainer: c }));
+      if (url.pathname === "/library/sections") return json({ Directory: [{ key: "L", agent: "tv.plex.agents.movie", language: "fr-FR" }] });
+      if (url.pathname.endsWith("/matches")) return json({ SearchResult: [{ guid: "plex://movie/right", name: "Bon film", year: 2020 }, { guid: "plex://movie/z", name: "Autre", year: 2020 }] });
+      if (url.pathname.endsWith("/match")) {
+        if (!ignore) guid = url.searchParams.get("guid")!;
+        return res.end();
+      }
+      const ready = guid.endsWith("right") && ++polls > 1; // ids arrive after the match itself
+      json({ Metadata: [{ ratingKey: "p", type: "movie", title: ready ? "Bon film" : "Mauvais film", year: 2020, guid, Guid: [{ id: ready ? "imdb://tt1" : "imdb://tt9" }] }] });
+    });
+    await new Promise<void>((r) => api.listen(0, "127.0.0.1", r));
+    try {
+      const url = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+      const db = openDb(":memory:");
+      db.prepare("INSERT INTO servers (id, type, name, url, token, last_sync_at, created_at) VALUES (1, 'plex', 'Plex', ?, 't', 1, 0), (2, 'jellyfin', 'Jellyfin', 'http://y', 't', 1, 0)").run(url);
+      const plex = upsertItem(db, 1, lib, film({ ...wrong, externalId: "p" }), 1);
+      const jelly = upsertItem(db, 2, lib, film({ ...right, externalId: "j" }), 1);
+      const results = await identifySearch(db, plex, { title: "x", year: 1999, imdb: "tt1", tmdb: null });
+      expect(results.map((r) => r.onOther)).toEqual([true, false]);
+      expect(calls.at(-1)).toBe("GET /library/metadata/p/matches?manual=1&title=imdb-tt1&year=&agent=tv.plex.agents.movie&language=fr-FR");
+      await expect(new PlexClient(url, "t", 5).applyMovie("p", results[0])).rejects.toThrow("n'a pas conservé");
+      ignore = false;
+      expect(await identifyApply(db, plex, results[0])).toEqual({ title: "Bon film", year: 2020, linked: true });
+      expect((db.prepare("SELECT media_id FROM media_refs WHERE external_id = 'p'").get() as any).media_id).toBe(jelly);
     } finally {
       api.close();
     }

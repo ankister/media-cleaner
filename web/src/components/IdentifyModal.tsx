@@ -10,7 +10,8 @@ interface Result {
   imageUrl: string | null;
   provider: string | null;
   providerIds: Record<string, string>;
-  onPlex: boolean;
+  guid?: string | null;
+  onOther: boolean;
 }
 interface Info {
   title: string;
@@ -21,6 +22,7 @@ interface Info {
 type Done = { title: string; year: number | null; linked: boolean };
 
 export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClose: () => void; onDone: (r: Done) => void }) {
+  const [server, other] = media.only_on === "plex" ? ["Plex", "Jellyfin"] : ["Jellyfin", "Plex"];
   const [info, setInfo] = useState<Info | null>(null);
   const [form, setForm] = useState({ title: "", year: "", imdb: "", tmdb: "" });
   const [results, setResults] = useState<Result[] | null>(null);
@@ -52,7 +54,7 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
         body: { title: form.title, year: form.year ? Number(form.year) : null, imdb: form.imdb, tmdb: form.tmdb },
       });
       setResults(rows);
-      const match = rows.findIndex((r) => r.onPlex);
+      const match = rows.findIndex((r) => r.onOther);
       if (match >= 0) setPicked(match);
     } catch (e) {
       setError((e as Error).message);
@@ -91,14 +93,14 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
         <>
           <button className="btn-ghost" onClick={onClose} disabled={busy === "apply"}>Annuler</button>
           <button className="btn-primary" onClick={apply} disabled={picked === null || busy !== ""}>
-            <Check size={16} /> {busy === "apply" ? "Correction en cours…" : "Corriger dans Jellyfin"}
+            <Check size={16} /> {busy === "apply" ? "Correction en cours…" : `Corriger dans ${server}`}
           </button>
         </>
       }
     >
       <dl className="mb-4 space-y-2 rounded-lg bg-panel-2 p-3">
         <div>
-          <dt className="text-xs text-ink-2">Identifié par Jellyfin comme</dt>
+          <dt className="text-xs text-ink-2">Identifié par {server} comme</dt>
           <dd className="font-medium">{info?.title ?? media.title} {(info?.year ?? media.year) && <span className="font-normal text-ink-2">({info?.year ?? media.year})</span>}</dd>
         </div>
         {info?.path && (
@@ -139,7 +141,7 @@ export function IdentifyModal({ media, onClose, onDone }: { media: Media; onClos
               </span>
               <span className="min-w-0 flex-1">
                 <span className="font-medium">{r.title}</span> {r.year && <span className="text-ink-2">({r.year})</span>}
-                {r.onPlex && <span className="ml-2"><Badge tone="good"><Check size={12} /> Présent sur Plex</Badge></span>}
+                {r.onOther && <span className="ml-2"><Badge tone="good"><Check size={12} /> Présent sur {other}</Badge></span>}
                 {r.overview && <span className="mt-1 line-clamp-2 text-xs text-ink-2">{r.overview}</span>}
               </span>
             </button>

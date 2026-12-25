@@ -226,7 +226,7 @@ const jellyfin = http.createServer((req, res) => {
     console.log(`[jellyfin] refresh ${p}`);
     return send(res, 204);
   }
-  if (p === "/Items/RemoteSearch/Movie" && req.method === "POST") {
+  if (/^\/Items\/RemoteSearch\/(Movie|Series)$/.test(p) && req.method === "POST") {
     req.resume();
     return send(res, 200, remoteResults);
   }

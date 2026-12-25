@@ -1,4 +1,4 @@
-import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type MovieDetails, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -99,12 +99,12 @@ export class JellyfinClient implements MediaServerClient {
     };
   }
 
-  async getMovie(id: string): Promise<MovieDetails> {
+  async getItem(id: string, kind: MediaKind): Promise<ItemDetails> {
     const uid = await this.adminId();
     const r = await this.get<any>(`/Users/${uid}/Items?Ids=${encodeURIComponent(id)}&Fields=DateCreated,ProviderIds,ProductionYear,MediaSources,Path&EnableImages=false&EnableUserData=false`);
     const raw = r.Items?.[0];
-    if (!raw) throw new Error("Film introuvable sur Jellyfin");
-    return { item: this.toItem(raw, "movie"), path: raw.Path ?? raw.MediaSources?.[0]?.Path ?? null };
+    if (!raw) throw new Error("Média introuvable sur Jellyfin");
+    return { item: this.toItem(raw, kind), path: raw.Path ?? raw.MediaSources?.[0]?.Path ?? null };
   }
 
   private post<T>(path: string, body: unknown, timeoutMs: number) {
@@ -117,14 +117,15 @@ export class JellyfinClient implements MediaServerClient {
   }
 
   /** Same search as Jellyfin's own "Identify" window: Jellyfin queries its metadata providers. */
-  async searchMovie(id: string, _libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
+  async searchMatches(id: string, kind: MediaKind, _libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
     const ProviderIds: Record<string, string> = {};
     if (query.imdb) ProviderIds.Imdb = query.imdb;
     if (query.tmdb) ProviderIds.Tmdb = query.tmdb;
-    const rows = await this.post<any[]>("/Items/RemoteSearch/Movie", { ItemId: id, SearchInfo: { Name: query.title, Year: query.year, ProviderIds } }, 60_000);
+    const rows = await this.post<any[]>(`/Items/RemoteSearch/${kind === "movie" ? "Movie" : "Series"}`, { ItemId: id, SearchInfo: { Name: query.title, Year: query.year, ProviderIds } }, 60_000);
     return (rows ?? []).map((r) => ({
       title: r.Name ?? "?",
-      year: r.ProductionYear ?? null,
+      // TMDB only gives the first air date of a show.
+      year: r.ProductionYear ?? (r.PremiereDate ? new Date(r.PremiereDate).getUTCFullYear() : null),
       overview: r.Overview ?? null,
       imageUrl: r.ImageUrl ?? null,
       provider: r.SearchProviderName ?? null,
@@ -133,15 +134,15 @@ export class JellyfinClient implements MediaServerClient {
   }
 
   /** Applies a search result: Jellyfin replaces the ids, then the metadata and images. Answers once done. */
-  async applyMovie(id: string, r: IdentifyResult): Promise<LibraryItem> {
+  async applyMatch(id: string, kind: MediaKind, r: IdentifyResult): Promise<LibraryItem> {
     const wanted = normalizeJellyfinGuids(r.providerIds);
     if (!wanted.length) throw new Error("Ce résultat n'a pas d'identifiant IMDb, TMDB ou TVDB");
     await this.post(
       `/Items/RemoteSearch/Apply/${encodeURIComponent(id)}?replaceAllImages=true`,
       { Name: r.title, ProductionYear: r.year, ImageUrl: r.imageUrl, SearchProviderName: r.provider, Overview: r.overview, ProviderIds: r.providerIds },
-      180_000,
+      300_000, // a show is refreshed with all its episodes
     );
-    const { item } = await this.getMovie(id);
+    const { item } = await this.getItem(id, kind);
     if (!item.guids.some((g) => wanted.includes(g))) throw new Error("Jellyfin a répondu, mais n'a pas conservé la nouvelle identification");
     return item;
   }

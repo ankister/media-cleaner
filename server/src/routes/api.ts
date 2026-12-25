@@ -349,7 +349,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     return { ok: true };
   });
 
-  // ---------- Identification of the films found on a single server ----------
+  // ---------- Identification of the media found on a single server ----------
   const text = (v: unknown, max = 300) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
   const year = (v: unknown) => (Number.isInteger(v) && Number(v) >= 1870 && Number(v) <= 2100 ? Number(v) : null);
 

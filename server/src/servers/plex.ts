@@ -1,4 +1,4 @@
-import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type MovieDetails, type WatchImport, type WatchMark } from "./types.js";
+import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 
@@ -106,17 +106,17 @@ export class PlexClient implements MediaServerClient {
   private async metadata(id: string): Promise<any> {
     const r = await this.get<any>(`/library/metadata/${encodeURIComponent(id)}?includeGuids=1`);
     const m = r.MediaContainer?.Metadata?.[0];
-    if (!m) throw new Error("Film introuvable sur Plex");
+    if (!m) throw new Error("Média introuvable sur Plex");
     return m;
   }
 
-  async getMovie(id: string): Promise<MovieDetails> {
+  async getItem(id: string): Promise<ItemDetails> {
     const m = await this.metadata(id);
-    return { item: this.toItem(m), path: m.Media?.[0]?.Part?.[0]?.file ?? null };
+    return { item: this.toItem(m), path: m.Media?.[0]?.Part?.[0]?.file ?? m.Location?.[0]?.path ?? null };
   }
 
   /** Same search as Plex's own "Fix match" window, which accepts "imdb-tt…" and "tmdb-…" as a title. */
-  async searchMovie(id: string, libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
+  async searchMatches(id: string, _kind: MediaKind, libraryId: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
     const sections = await this.get<any>("/library/sections");
     const section = (sections.MediaContainer?.Directory ?? []).find((d: any) => String(d.key) === libraryId);
     const byId = query.imdb ? `imdb-${query.imdb}` : query.tmdb ? `tmdb-${query.tmdb}` : null;
@@ -138,7 +138,7 @@ export class PlexClient implements MediaServerClient {
   }
 
   /** Plex may answer before it has downloaded the new metadata: wait until the external ids have changed. */
-  async applyMovie(id: string, r: IdentifyResult): Promise<LibraryItem> {
+  async applyMatch(id: string, _kind: MediaKind, r: IdentifyResult): Promise<LibraryItem> {
     if (!r.guid) throw new Error("Ce résultat n'a pas d'identifiant Plex");
     const bare = (guid: unknown) => String(guid ?? "").split("?")[0];
     const ids = (m: any) => this.toItem(m).guids.sort().join();
@@ -153,7 +153,7 @@ export class PlexClient implements MediaServerClient {
       if (matched && (same || (ids(m) && ids(m) !== ids(before)))) return this.toItem(m);
       if (Date.now() >= deadline) {
         if (!matched) throw new Error("Plex a répondu, mais n'a pas conservé la nouvelle identification");
-        throw new Error("Plex télécharge encore les informations du film. L'association se fera à la prochaine synchronisation");
+        throw new Error("Plex télécharge encore les informations de ce média. L'association se fera à la prochaine synchronisation");
       }
       await new Promise((res) => setTimeout(res, Math.min(1000, this.matchWaitMs)));
     }

@@ -1,3 +1,4 @@
+import { storageSummary } from "../library/storage.js";
 import type { FastifyInstance } from "fastify";
 import type { DB } from "../db.js";
 import { getSettings, maskSettings, saveSettings, type Settings } from "../settings.js";
@@ -263,6 +264,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       .get();
     return { days, totals, perDay, topUsers, topMovies, topShows, platforms, playMethods, servers, library, presence: presenceSummary(db) };
   });
+
+  app.get("/api/storage", async () => storageSummary(db));
 
   // ---------- Library ----------
   const mediaSelect = `

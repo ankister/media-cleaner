@@ -34,6 +34,7 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 - Lectures en cours en temps réel sur Plex et Jellyfin : utilisateur, lecteur, plateforme, progression, direct play ou transcodage.
 - Historique de toutes les lectures, filtrable par utilisateur, serveur ou titre. L'historique existant de Plex et de Jellyfin est importé (voir plus bas).
 - Statistiques sur 7, 30, 90 jours ou 1 an : lectures par jour, utilisateurs, films et séries les plus vus, plateformes, modes de lecture.
+- Graphiques de l'**espace disque** (Statistiques > Espace disque) : total des séries et des films, espace occupé selon la dernière lecture, séries et films les plus volumineux, espace récupérable.
 
 **Nettoyage**
 - Films et séries uniquement : les bibliothèques de musique sont ignorées.

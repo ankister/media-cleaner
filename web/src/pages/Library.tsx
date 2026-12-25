@@ -10,10 +10,10 @@ import { MediaCard } from "../components/MediaCard";
 
 export default function Library() {
   const [q, setQ] = useState("");
-  const [kind, setKind] = useState("");
   const [searchParams] = useSearchParams();
+  const [kind, setKind] = useState(searchParams.get("kind") ?? "");
   const [filter, setFilter] = useState(searchParams.get("filter") ?? "");
-  const [sort, setSort] = useState("inactive");
+  const [sort, setSort] = useState(searchParams.get("sort") ?? "inactive");
   const [page, setPage] = useState(1);
   const params = new URLSearchParams({ page: String(page), size: "48", sort });
   if (q) params.set("q", q);

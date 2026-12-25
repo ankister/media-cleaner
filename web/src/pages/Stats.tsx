@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import Storage from "./Storage";
 import { useApi } from "../hooks";
 import { ErrorBox, PageHeader } from "../components/ui";
 import { fmtHours } from "../format";
@@ -10,24 +12,44 @@ const PERIODS = [
   { days: 365, label: "1 an" },
 ];
 
+const VIEWS = [
+  { key: "plays", label: "Visionnages" },
+  { key: "storage", label: "Espace disque" },
+];
+
 export default function Stats() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "storage" ? "storage" : "plays";
+  return (
+    <div>
+      <PageHeader title="Statistiques" />
+      <div className="mb-4 flex gap-1 rounded-lg bg-panel-2 p-1">
+        {VIEWS.map((v) => (
+          <button key={v.key} aria-pressed={view === v.key} onClick={() => setParams(v.key === "plays" ? {} : { view: v.key }, { replace: true })} className={`flex-1 rounded-md px-3 py-1.5 text-sm ${view === v.key ? "bg-accent text-white" : "text-ink-2 hover:text-ink"}`}>
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === "storage" ? <Storage /> : <Plays />}
+    </div>
+  );
+}
+
+function Plays() {
   const [days, setDays] = useState(30);
   const { data, error } = useApi<any>(`/stats?days=${days}`);
 
   return (
     <div>
-      <PageHeader
-        title="Statistiques"
-        actions={
-          <div className="flex rounded-lg bg-panel-2 p-1">
-            {PERIODS.map((p) => (
-              <button key={p.days} onClick={() => setDays(p.days)} className={`rounded-md px-3 py-1.5 text-sm ${days === p.days ? "bg-accent text-white" : "text-ink-2 hover:text-ink"}`}>
-                {p.label}
-              </button>
-            ))}
-          </div>
-        }
-      />
+      <div className="mb-4 flex">
+        <div className="flex rounded-lg bg-panel-2 p-1">
+          {PERIODS.map((p) => (
+            <button key={p.days} onClick={() => setDays(p.days)} className={`rounded-md px-3 py-1.5 text-sm ${days === p.days ? "bg-accent text-white" : "text-ink-2 hover:text-ink"}`}>
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
       {error && <ErrorBox message={error} />}
       {data && (
         <>

@@ -19,6 +19,68 @@ export function titleKey(kind: string, title: string, year: number | null) {
   return `${kind}|title:${norm}|${year ?? ""}`;
 }
 
+/**
+ * Decides which media an already known entry belongs to. Usually the one it is attached to, but the
+ * identification can be corrected on the server afterwards: the entry must then join the matching film
+ * of the other server (or leave the one it was wrongly merged with).
+ * Returns undefined when a new media has to be created.
+ */
+function reassociate(
+  db: DB,
+  ref: { id: number; media_id: number },
+  item: LibraryItem,
+  strongGuids: string[],
+  weakGuid: string,
+  now: number,
+): number | undefined {
+  const current = ref.media_id;
+  if (!strongGuids.length) return current;
+  const owner = db.prepare("SELECT media_id FROM media_guids WHERE guid = ?");
+  const ownerOf = (g: string) => (owner.get(g) as { media_id: number } | undefined)?.media_id;
+  const hasRefs = db.prepare("SELECT 1 FROM media_refs WHERE media_id = ? AND id <> ?");
+  const hits = [...new Set(strongGuids.map(ownerOf))].filter((id) => id !== undefined);
+  const alone = !hasRefs.get(current, ref.id);
+  const others = hits.filter((id) => id !== current);
+  const live = others.find((id) => hasRefs.get(id, ref.id));
+
+  // Same identification as before. An entry left alone still joins a media sharing one of its ids.
+  if (hits.includes(current) && !(alone && live)) return current;
+
+  const target = live ?? others[0] ?? ownerOf(weakGuid);
+  if (target === current) return current;
+  if (!target) {
+    if (!alone) return undefined;
+    // Nothing else matches: the media keeps its history but takes its new identity.
+    db.prepare("DELETE FROM media_guids WHERE media_id = ?").run(current);
+    db.prepare("UPDATE media_items SET title = ?, year = ? WHERE id = ?").run(item.title, item.year, current);
+    return current;
+  }
+  if (alone) {
+    const move = db.prepare("UPDATE media_guids SET media_id = ? WHERE guid = ? AND media_id = ?");
+    for (const g of [...strongGuids, weakGuid]) move.run(target, g, current);
+    carryProtection(db, current, target, now);
+  }
+  return target;
+}
+
+/** An exclusion or a "keep" decided on the absorbed media must keep protecting the files. */
+function carryProtection(db: DB, from: number, to: number, now: number) {
+  db.prepare(
+    `UPDATE media_items SET excluded = 1, exclude_reason = f.exclude_reason, excluded_at = f.excluded_at
+     FROM (SELECT exclude_reason, excluded_at FROM media_items WHERE id = @from AND excluded = 1) AS f
+     WHERE media_items.id = @to AND media_items.excluded = 0`,
+  ).run({ from, to });
+  const latest = db.prepare("SELECT * FROM candidates WHERE media_id = ? ORDER BY id DESC LIMIT 1");
+  const kept = latest.get(from) as any;
+  if (kept?.status !== "kept" || !(kept.keep_until > now)) return;
+  const cur = latest.get(to) as any;
+  if (cur?.status === "deleting" || (cur?.status === "kept" && cur.keep_until >= kept.keep_until)) return;
+  db.prepare("UPDATE candidates SET status = 'dismissed', decided_at = ?, error = 'Gardé' WHERE media_id = ? AND status IN ('pending','failed')").run(now, to);
+  db.prepare(
+    "INSERT INTO candidates (media_id, status, reference_at, reference_type, detected_at, decided_at, keep_until) VALUES (?, 'kept', ?, ?, ?, ?, ?)",
+  ).run(to, kept.reference_at, kept.reference_type, kept.detected_at, kept.decided_at, kept.keep_until);
+}
+
 export function upsertItem(db: DB, serverId: number, lib: { id: string; name: string }, item: LibraryItem, now: number): number {
   const ref = db.prepare("SELECT id, media_id FROM media_refs WHERE server_id = ? AND external_id = ?").get(serverId, item.externalId) as
     | { id: number; media_id: number }
@@ -26,7 +88,7 @@ export function upsertItem(db: DB, serverId: number, lib: { id: string; name: st
   const strongGuids = item.guids.map((g) => `${item.kind}|${g}`);
   const weakGuid = titleKey(item.kind, item.title, item.year);
 
-  let mediaId = ref?.media_id;
+  let mediaId = ref ? reassociate(db, ref, item, strongGuids, weakGuid, now) : undefined;
   if (!mediaId) {
     const find = db.prepare("SELECT media_id FROM media_guids WHERE guid = ?");
     for (const g of [...strongGuids, weakGuid]) {
@@ -166,7 +228,7 @@ export function recomputeLastWatched(db: DB, mediaId?: number) {
   })();
 }
 
-function updateRemoved(db: DB, now: number) {
+export function updateRemoved(db: DB, now: number) {
   db.prepare(
     `UPDATE media_items SET removed_at = CASE
        WHEN NOT EXISTS (SELECT 1 FROM media_refs r WHERE r.media_id = media_items.id) THEN COALESCE(removed_at, @now)
@@ -227,6 +289,18 @@ async function syncHistory(db: DB, server: ServerRow, log: FastifyBaseLogger) {
 }
 
 let running: Promise<SyncReport> | null = null;
+let correction: Promise<unknown> = Promise.resolve();
+
+/**
+ * Runs a correction of the library that must not overlap a sync, which could write back
+ * what it read before the correction. A sync requested meanwhile waits for its end.
+ */
+export function withoutSync<T>(fn: () => Promise<T>): Promise<T> {
+  if (running) return Promise.reject(new Error("Une synchronisation est en cours, réessayez dans un instant"));
+  const p = correction.then(fn);
+  correction = p.catch(() => {});
+  return p;
+}
 export let lastReport: SyncReport | null = null;
 
 export function isSyncRunning() {
@@ -237,6 +311,7 @@ export function isSyncRunning() {
 export function syncAll(db: DB, log: FastifyBaseLogger): Promise<SyncReport> {
   if (running) return running;
   running = (async () => {
+    await correction;
     const now = Date.now();
     const report: SyncReport = { startedAt: now, finishedAt: 0, servers: [], newCandidates: [] };
     for (const server of listServers(db, true)) {

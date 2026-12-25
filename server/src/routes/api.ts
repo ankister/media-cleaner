@@ -7,6 +7,7 @@ import { normalizeServerUrl, type ServerType } from "../servers/types.js";
 import { isSyncRunning, lastReport, syncAll } from "../library/sync.js";
 import { DAY_MS, evaluate, runEvaluation } from "../cleanup/engine.js";
 import { onlyOnColumn, onlyOnSql, presenceComparable, presenceSummary } from "../library/presence.js";
+import { identifyApply, identifyInfo, identifySearch } from "../library/identify.js";
 import type { DeletionService } from "../cleanup/deleter.js";
 import type { SessionTracker } from "../tracking/poller.js";
 import { sendTo, type Channel } from "../notify/index.js";
@@ -346,6 +347,52 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     const id = Number(req.params.id);
     db.prepare("UPDATE media_items SET excluded = 0, exclude_reason = NULL, excluded_at = NULL WHERE id = ?").run(id);
     return { ok: true };
+  });
+
+  // ---------- Identification of the films found on Jellyfin only ----------
+  const text = (v: unknown, max = 300) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
+  const year = (v: unknown) => (Number.isInteger(v) && Number(v) >= 1870 && Number(v) <= 2100 ? Number(v) : null);
+
+  app.get<{ Params: { id: string } }>("/api/media/:id/identify", async (req, reply) => {
+    try {
+      return await identifyInfo(db, Number(req.params.id));
+    } catch (err) {
+      return reply.code(502).send({ error: (err as Error).message });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: any }>("/api/media/:id/identify/search", async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    const query = { title: text(b.title) ?? "", year: year(b.year), imdb: text(b.imdb, 20), tmdb: text(b.tmdb, 20) };
+    if (query.imdb && !/^tt\d+$/.test(query.imdb)) return reply.code(400).send({ error: "Un identifiant IMDb ressemble à tt0119116" });
+    if (query.tmdb && !/^\d+$/.test(query.tmdb)) return reply.code(400).send({ error: "Un identifiant TMDB est un nombre" });
+    if (!query.title && !query.imdb && !query.tmdb) return reply.code(400).send({ error: "Indiquez un titre ou un identifiant" });
+    try {
+      return await identifySearch(db, Number(req.params.id), query);
+    } catch (err) {
+      return reply.code(502).send({ error: `Recherche impossible : ${(err as Error).message}` });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: any }>("/api/media/:id/identify/apply", async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    const title = text(b.title);
+    const providerIds = Object.fromEntries(Object.entries(b.providerIds ?? {}).filter(([, v]) => text(v, 100))) as Record<string, string>;
+    if (!title || !Object.keys(providerIds).length) return reply.code(400).send({ error: "Résultat invalide" });
+    try {
+      return await identifyApply(db, Number(req.params.id), {
+        title,
+        year: year(b.year),
+        overview: text(b.overview, 5000),
+        imageUrl: text(b.imageUrl, 1000),
+        provider: text(b.provider),
+        providerIds,
+      });
+    } catch (err) {
+      const e = err as Error;
+      const message = e.name === "TimeoutError" ? "Jellyfin met trop de temps à répondre. La correction peut encore aboutir : lancez une synchronisation dans quelques minutes" : e.message;
+      return reply.code(502).send({ error: `Identification impossible : ${message}` });
+    }
   });
 
   // ---------- Cleanup ----------

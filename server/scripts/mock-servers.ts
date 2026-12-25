@@ -20,7 +20,15 @@ const catalogue: [string, number, "movie" | "show", string, number, number | nul
   ["Série du moment", 2025, "show", "tt0000004", 900, 3, null],
   ["Uniquement sur Plex", 2018, "movie", "tt0000005", 200, null, null],
   ["Uniquement sur Jellyfin", 2021, "show", "tt0000006", 150, null, null],
+  ["Le Cinquième Élément", 1997, "movie", "tt0119116", 420, 40, null],
 ];
+
+// Same file as the last entry, but Jellyfin took it for another film until "Identify" is used.
+const misidentified = new Map([[9, { Name: "Le Cinquième Pouvoir", ProductionYear: 2013, ProviderIds: { Imdb: "tt1837703", Tmdb: "162903" } as Record<string, string> }]]);
+const remoteResults = [
+  { Name: "Le Cinquième Élément", ProductionYear: 1997, ProviderIds: { Tmdb: "18", Imdb: "tt0119116" }, Overview: "Au XXIIIe siècle, un chauffeur de taxi new-yorkais se retrouve chargé de protéger une jeune femme dont dépend la survie de l'humanité." },
+  { Name: "Le Cinquième Pouvoir", ProductionYear: 2013, ProviderIds: { Tmdb: "162903", Imdb: "tt1837703" }, Overview: "Les débuts de WikiLeaks et la relation entre ses deux fondateurs." },
+].map((r) => ({ ...r, SearchProviderName: "TheMovieDb", ImageUrl: null }));
 
 const deleted = { plex: new Set<string>(), jellyfin: new Set<string>() };
 const plexId = (i: number) => String(1000 + i);
@@ -170,6 +178,7 @@ const jellyfin = http.createServer((req, res) => {
         ProviderIds: { Imdb: c[3] },
         MediaSources: kind === "movie" ? [{ Size: 4_500_000_000 + i * 1e8 }] : undefined,
       }));
+    for (const it of Items) Object.assign(it, misidentified.get(Number(it.Id.slice(1))));
     return send(res, 200, { Items, TotalRecordCount: Items.length });
   }
   if (p === "/Sessions")
@@ -190,6 +199,22 @@ const jellyfin = http.createServer((req, res) => {
   if (/^\/Items\/[^/]+\/Refresh$/.test(p)) {
     console.log(`[jellyfin] refresh ${p}`);
     return send(res, 204);
+  }
+  if (p === "/Items/RemoteSearch/Movie" && req.method === "POST") {
+    req.resume();
+    return send(res, 200, remoteResults);
+  }
+  const apply = p.match(/^\/Items\/RemoteSearch\/Apply\/a(\d+)$/);
+  if (apply && req.method === "POST") {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const { Name, ProductionYear, ProviderIds } = JSON.parse(body);
+      misidentified.set(Number(apply[1]), { Name, ProductionYear, ProviderIds });
+      console.log(`[jellyfin] identify ${apply[1]} -> ${Name}`);
+      send(res, 204);
+    });
+    return;
   }
   // Playback Reporting plugin (disable with MOCK_NO_PLAYBACK_REPORTING=1)
   if (p === "/user_usage_stats/submit_custom_query" && req.method === "POST" && !process.env.MOCK_NO_PLAYBACK_REPORTING) {
@@ -216,7 +241,7 @@ const jellyfin = http.createServer((req, res) => {
     const Items = ids.flatMap((id) => {
       if (id === "ep5") return [{ Id: "ep5", Type: "Episode", Name: "Heat", SeriesName: "Kaamelott", SeriesId: jfId(5), ParentIndexNumber: 1, IndexNumber: 1 }];
       const i = catalogue.findIndex((_, k) => jfId(k) === id);
-      return i >= 0 ? [{ Id: id, Type: "Movie", Name: catalogue[i][0], ProductionYear: catalogue[i][1] }] : [];
+      return i >= 0 ? [{ Id: id, Type: "Movie", Name: catalogue[i][0], ProductionYear: catalogue[i][1], DateCreated: iso(now - (catalogue[i][4] - 2) * DAY), ProviderIds: { Imdb: catalogue[i][3] }, Path: `/films/${catalogue[i][0]} (${catalogue[i][1]})/${catalogue[i][0]} (${catalogue[i][1]}).mkv`, MediaSources: [{ Size: 4_500_000_000 + i * 1e8 }], ...misidentified.get(i) }] : [];
     });
     return send(res, 200, { Items, TotalRecordCount: Items.length });
   }

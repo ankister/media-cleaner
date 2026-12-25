@@ -20,9 +20,19 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   return data as T;
 }
 
+const imageVersions = new Map<string, number>();
+
+/** Posters are cached for a day: call this once a server has replaced one. */
+export async function refreshImage(serverId: number, thumb: string) {
+  const url = imageUrl(serverId, thumb);
+  imageVersions.set(`${serverId}|${thumb}`, Date.now());
+  if (url) await fetch(url, { cache: "reload", credentials: "same-origin" }).catch(() => {});
+}
+
 export function imageUrl(serverId: number | null | undefined, thumb: string | null | undefined, h = 300) {
   if (!serverId || !thumb) return null;
-  return `/api/image?server=${serverId}&thumb=${encodeURIComponent(thumb)}&h=${h}`;
+  const v = imageVersions.get(`${serverId}|${thumb}`);
+  return `/api/image?server=${serverId}&thumb=${encodeURIComponent(thumb)}&h=${h}${v ? `&v=${v}` : ""}`;
 }
 
 export interface Ref {

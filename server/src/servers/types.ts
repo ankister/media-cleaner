@@ -87,6 +87,23 @@ export interface WatchImport {
   cursor?: number | null;
 }
 
+export interface IdentifyQuery {
+  title: string;
+  year: number | null;
+  imdb: string | null;
+  tmdb: string | null;
+}
+
+export interface IdentifyResult {
+  title: string;
+  year: number | null;
+  overview: string | null;
+  imageUrl: string | null;
+  provider: string | null;
+  /** As named by Jellyfin: { Tmdb: "18", Imdb: "tt0119116" }. */
+  providerIds: Record<string, string>;
+}
+
 export interface DiagnosticLine {
   label: string;
   ok: boolean;

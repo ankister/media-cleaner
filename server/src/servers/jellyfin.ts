@@ -1,4 +1,4 @@
-import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -80,21 +80,66 @@ export class JellyfinClient implements MediaServerClient {
     const raw = await this.paged(
       `/Users/${uid}/Items?ParentId=${library.id}&Recursive=true&IncludeItemTypes=${type}&Fields=DateCreated,ProviderIds,ProductionYear,MediaSources&EnableImages=false&EnableUserData=false`,
     );
-    return raw.map((i) => {
-      let size: number | null = null;
-      for (const s of i.MediaSources ?? []) if (s.Size) size = (size ?? 0) + Number(s.Size);
-      return {
-        externalId: String(i.Id),
-        kind: library.kind,
-        title: i.Name,
-        year: i.ProductionYear ?? null,
-        addedAt: i.DateCreated ? Date.parse(i.DateCreated) : null,
-        guids: normalizeJellyfinGuids(i.ProviderIds),
-        sizeBytes: size,
-        thumb: String(i.Id),
-        lastViewedAt: null,
-      } satisfies LibraryItem;
+    return raw.map((i) => this.toItem(i, library.kind));
+  }
+
+  private toItem(i: any, kind: Library["kind"]): LibraryItem {
+    let size: number | null = null;
+    for (const s of i.MediaSources ?? []) if (s.Size) size = (size ?? 0) + Number(s.Size);
+    return {
+      externalId: String(i.Id),
+      kind,
+      title: i.Name,
+      year: i.ProductionYear ?? null,
+      addedAt: i.DateCreated ? Date.parse(i.DateCreated) : null,
+      guids: normalizeJellyfinGuids(i.ProviderIds),
+      sizeBytes: size,
+      thumb: String(i.Id),
+      lastViewedAt: null,
+    };
+  }
+
+  /** Current state of one movie, with the path of its file. */
+  async getMovie(id: string): Promise<{ item: LibraryItem; path: string | null }> {
+    const uid = await this.adminId();
+    const r = await this.get<any>(`/Users/${uid}/Items?Ids=${encodeURIComponent(id)}&Fields=DateCreated,ProviderIds,ProductionYear,MediaSources,Path&EnableImages=false&EnableUserData=false`);
+    const raw = r.Items?.[0];
+    if (!raw) throw new Error("Film introuvable sur Jellyfin");
+    return { item: this.toItem(raw, "movie"), path: raw.Path ?? raw.MediaSources?.[0]?.Path ?? null };
+  }
+
+  private post<T>(path: string, body: unknown, timeoutMs: number) {
+    return httpJson<T>(`${this.base}${path}`, {
+      method: "POST",
+      headers: { ...this.headers(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      timeoutMs,
     });
+  }
+
+  /** Same search as Jellyfin's own "Identify" window: Jellyfin queries its metadata providers. */
+  async searchMovie(id: string, query: IdentifyQuery): Promise<IdentifyResult[]> {
+    const ProviderIds: Record<string, string> = {};
+    if (query.imdb) ProviderIds.Imdb = query.imdb;
+    if (query.tmdb) ProviderIds.Tmdb = query.tmdb;
+    const rows = await this.post<any[]>("/Items/RemoteSearch/Movie", { ItemId: id, SearchInfo: { Name: query.title, Year: query.year, ProviderIds } }, 60_000);
+    return (rows ?? []).map((r) => ({
+      title: r.Name ?? "?",
+      year: r.ProductionYear ?? null,
+      overview: r.Overview ?? null,
+      imageUrl: r.ImageUrl ?? null,
+      provider: r.SearchProviderName ?? null,
+      providerIds: r.ProviderIds ?? {},
+    }));
+  }
+
+  /** Applies a search result: Jellyfin replaces the ids, then the metadata and images. Answers once done. */
+  async applyMovie(id: string, r: IdentifyResult) {
+    await this.post(
+      `/Items/RemoteSearch/Apply/${encodeURIComponent(id)}?replaceAllImages=true`,
+      { Name: r.title, ProductionYear: r.year, ImageUrl: r.imageUrl, SearchProviderName: r.provider, Overview: r.overview, ProviderIds: r.providerIds },
+      180_000,
+    );
   }
 
   async getShowSizes(library: Library): Promise<Map<string, number>> {

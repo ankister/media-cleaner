@@ -64,6 +64,15 @@ function reassociate(
   return target;
 }
 
+function notBefore(addedAt: number | null, absentAt: number | null) {
+  return absentAt === null ? addedAt : Math.max(addedAt ?? 0, absentAt);
+}
+
+/** No server has it any more. An entry Jellyfin kept although its files are gone does not count. */
+function isGone(db: DB, mediaId: number) {
+  return !db.prepare("SELECT 1 FROM media_refs WHERE media_id = ? AND COALESCE(files_state, '') NOT IN ('missing', 'empty')").get(mediaId);
+}
+
 /** An exclusion or a "keep" decided on the absorbed media must keep protecting the files. */
 function carryProtection(db: DB, from: number, to: number, now: number) {
   db.prepare(
@@ -82,7 +91,18 @@ function carryProtection(db: DB, from: number, to: number, now: number) {
   ).run(to, kept.reference_at, kept.reference_type, kept.detected_at, kept.decided_at, kept.keep_until);
 }
 
-export function upsertItem(db: DB, serverId: number, lib: { id: string; name: string }, item: LibraryItem, now: number): number {
+/**
+ * `absentAt`: date of the previous sync, when this library was already followed at that time. A media that
+ * no server had then has been added since, whatever date the server reports.
+ */
+export function upsertItem(
+  db: DB,
+  serverId: number,
+  lib: { id: string; name: string },
+  item: LibraryItem,
+  now: number,
+  absentAt: number | null = null,
+): number {
   const ref = db.prepare("SELECT id, media_id FROM media_refs WHERE server_id = ? AND external_id = ?").get(serverId, item.externalId) as
     | { id: number; media_id: number }
     | undefined;
@@ -101,19 +121,24 @@ export function upsertItem(db: DB, serverId: number, lib: { id: string; name: st
     }
   }
   if (!mediaId) {
+    // An entry already known that changes identity is not an arrival.
+    const absent = ref ? null : absentAt;
     mediaId = db
       .prepare(
-        "INSERT INTO media_items (kind, title, year, added_at, size_bytes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO media_items (kind, title, year, added_at, absent_at, size_bytes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(item.kind, item.title, item.year, item.addedAt, item.sizeBytes, now, now).lastInsertRowid as number;
+      .run(item.kind, item.title, item.year, notBefore(item.addedAt, absent), absent, item.sizeBytes, now, now).lastInsertRowid as number;
   } else {
+    // Back after having disappeared from every server: the previous dates no longer apply.
+    if (!ref && isGone(db, mediaId)) db.prepare("UPDATE media_items SET added_at = NULL, absent_at = ? WHERE id = ?").run(absentAt, mediaId);
+    const { absent_at } = db.prepare("SELECT absent_at FROM media_items WHERE id = ?").get(mediaId) as { absent_at: number | null };
     db.prepare(
       `UPDATE media_items SET
          added_at = CASE WHEN added_at IS NULL OR (@added IS NOT NULL AND @added < added_at) THEN @added ELSE added_at END,
          year = COALESCE(year, @year),
          updated_at = @now
        WHERE id = @id`,
-    ).run({ added: item.addedAt, year: item.year, now, id: mediaId });
+    ).run({ added: notBefore(item.addedAt, absent_at), year: item.year, now, id: mediaId });
   }
 
   const addGuid = db.prepare("INSERT OR IGNORE INTO media_guids (guid, media_id) VALUES (?, ?)");
@@ -262,7 +287,9 @@ async function syncLibraries(db: DB, server: ServerRow, now: number, log: Fastif
       }
     }
     db.transaction(() => {
-      for (const item of items) upsertItem(db, server.id, lib, item, now);
+      const followed = db.prepare("SELECT 1 FROM media_refs WHERE server_id = ? AND library_id = ? LIMIT 1").get(server.id, lib.id);
+      const absentAt = followed ? server.last_sync_at : null;
+      for (const item of items) upsertItem(db, server.id, lib, item, now, absentAt);
       db.prepare("DELETE FROM media_refs WHERE server_id = ? AND library_id = ? AND last_seen_at < ?").run(server.id, lib.id, now);
     })();
     count += items.length;

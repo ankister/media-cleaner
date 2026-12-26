@@ -5,7 +5,7 @@ import { getSettings, maskSettings, saveSettings, type Settings } from "../setti
 import { clientFor, createClient, getServer, listServers } from "../servers/registry.js";
 import { normalizeServerUrl, type ServerType } from "../servers/types.js";
 import { isSyncRunning, lastReport, syncAll } from "../library/sync.js";
-import { DAY_MS, evaluate, runEvaluation } from "../cleanup/engine.js";
+import { DAY_MS, evaluate, runEvaluation, referenceAtSql } from "../cleanup/engine.js";
 import { onlyOnColumn, onlyOnSql, presenceComparable, presenceSummary } from "../library/presence.js";
 import { filesFlaggedSql, filesSummary, mediaFiles } from "../library/files.js";
 import { LibraryScans } from "../library/scan.js";
@@ -347,8 +347,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       else where.push(`(${onlyOnSql("plex")} OR ${onlyOnSql("jellyfin")})`);
     }
     const sorts: Record<string, string> = {
-      inactive: "COALESCE(m.last_watched_at, m.added_at) ASC",
-      recent: "COALESCE(m.last_watched_at, m.added_at) DESC",
+      inactive: `${referenceAtSql} ASC`,
+      recent: `${referenceAtSql} DESC`,
       title: "m.title COLLATE NOCASE ASC",
       added: "m.added_at DESC",
       size: "NULLIF(m.size_bytes, 0) DESC NULLS LAST, m.title COLLATE NOCASE ASC",
@@ -436,7 +436,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
              FROM media_refs r JOIN servers s ON s.id = r.server_id WHERE r.media_id = m.id) AS refs
          FROM candidates c JOIN media_items m ON m.id = c.media_id
          WHERE c.status IN (${statuses.map(() => "?").join(",")})
-         ORDER BY COALESCE(m.last_watched_at, m.added_at) ASC LIMIT 1000`,
+         ORDER BY ${referenceAtSql} ASC LIMIT 1000`,
       )
       .all(...statuses);
     return decorate(rows);

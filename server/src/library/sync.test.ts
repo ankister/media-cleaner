@@ -63,6 +63,50 @@ describe("cross-server merge", () => {
   });
 });
 
+describe("media added again", () => {
+  const show = (over: Partial<LibraryItem> = {}) => item({ externalId: "w", kind: "show", title: "Westworld", guids: ["tvdb:1"], ...over });
+  const added = (db: ReturnType<typeof setup>, id: number) => (db.prepare("SELECT added_at FROM media_items WHERE id = ?").get(id) as any).added_at;
+
+  it("forgets the previous date once gone from every server, even if a server reports an old one", () => {
+    const db = setup();
+    const id = upsertItem(db, 1, lib, show({ addedAt: 1000 }), 1);
+    db.prepare("DELETE FROM media_refs").run();
+    expect(upsertItem(db, 1, lib, show({ externalId: "w2", addedAt: 2000 }), 9000, 8000)).toBe(id);
+    expect(added(db, id)).toBe(8000);
+    // Same old date at the next sync, then from the other server.
+    upsertItem(db, 1, lib, show({ externalId: "w2", addedAt: 2000 }), 9500, 9000);
+    upsertItem(db, 2, lib, show({ externalId: "j", addedAt: 1500 }), 9500, 9000);
+    expect(added(db, id)).toBe(8000);
+  });
+
+  it("keeps the server's date when it is more recent than the previous sync", () => {
+    const db = setup();
+    expect(added(db, upsertItem(db, 1, lib, show({ addedAt: 8500 }), 9000, 8000))).toBe(8500);
+  });
+
+  it("trusts the server on the first sync of a library", () => {
+    const db = setup();
+    expect(added(db, upsertItem(db, 1, lib, show({ addedAt: 2000 }), 9000, null))).toBe(2000);
+  });
+
+  it("does not restart when the media was still on a server, or its entry is replaced", () => {
+    const db = setup();
+    const id = upsertItem(db, 1, lib, show({ addedAt: 1000 }), 1);
+    upsertItem(db, 2, lib, show({ externalId: "j", addedAt: 9000 }), 9000, 8000);
+    upsertItem(db, 1, lib, show({ externalId: "w2", addedAt: 9000 }), 9000, 8000);
+    expect(added(db, id)).toBe(1000);
+  });
+
+  it("ignores an entry Jellyfin kept without its files", () => {
+    const db = setup();
+    const id = upsertItem(db, 2, lib, show({ externalId: "j", addedAt: 1000 }), 1);
+    db.prepare("UPDATE media_refs SET files_state = 'missing'").run();
+    upsertItem(db, 1, lib, show({ addedAt: 8500 }), 9000, 8000);
+    upsertItem(db, 2, lib, show({ externalId: "j", addedAt: 1000 }), 9000, 8000);
+    expect(added(db, id)).toBe(8000);
+  });
+});
+
 describe("sizes", () => {
   const size = (db: ReturnType<typeof setup>, id: number) => (db.prepare("SELECT size_bytes FROM media_items WHERE id = ?").get(id) as any).size_bytes;
 

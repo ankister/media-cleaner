@@ -16,6 +16,11 @@ describe("evaluate", () => {
     expect(r).toMatchObject({ eligible: false, referenceType: "watched", daysInactive: 30 });
   });
 
+  it("restarts from the date added when the item was added again after its latest play", () => {
+    const r = evaluate({ addedAt: NOW, lastWatchedAt: NOW - 1566 * DAY_MS, excluded: false }, NOW, 365);
+    expect(r).toMatchObject({ eligible: false, referenceType: "added", daysInactive: 0 });
+  });
+
   it("is eligible exactly at the threshold", () => {
     expect(evaluate({ addedAt: NOW - 365 * DAY_MS, lastWatchedAt: null, excluded: false }, NOW, 365).eligible).toBe(true);
     expect(evaluate({ addedAt: NOW - 364 * DAY_MS, lastWatchedAt: null, excluded: false }, NOW, 365).eligible).toBe(false);

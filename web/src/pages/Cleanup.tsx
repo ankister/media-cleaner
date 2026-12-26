@@ -36,7 +36,7 @@ export default function Cleanup() {
         title="Nettoyage"
         subtitle={
           settings
-            ? <>Films et séries sans lecture depuis <strong className="text-ink">{fmtDays(settings.thresholdDays)}</strong> (ou depuis leur ajout s'ils n'ont jamais été vus). Rien n'est supprimé sans votre validation.</>
+            ? <>Films et séries sans lecture depuis <strong className="text-ink">{fmtDays(settings.thresholdDays)}</strong> (ou depuis leur ajout, s'il est plus récent). Rien n'est supprimé sans votre validation.</>
             : undefined
         }
       />

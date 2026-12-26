@@ -41,6 +41,7 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 - Un média devient candidat quand personne ne l'a regardé depuis le délai choisi (1 an par défaut), sur aucun serveur et par aucun utilisateur.
   - Jamais vu : le délai part de la **date d'ajout**.
   - Déjà vu : le délai repart de la **dernière lecture**.
+  - Supprimé puis rajouté : Plex et Jellyfin se souviennent des anciennes lectures, mais le délai repart de la **nouvelle date d'ajout** si elle est plus récente. Un média absent à la synchronisation précédente est considéré comme ajouté depuis, même si le serveur annonce une date plus ancienne (celle des fichiers).
 - Les séries sont évaluées **en entier** : un seul épisode vu suffit à remettre le compteur à zéro, et la suppression porte sur toute la série.
 - Plex et Jellyfin qui partagent les mêmes fichiers sont fusionnés : un même film n'apparaît qu'une fois (rapprochement par IMDb, TMDB, TVDB, sinon titre + année).
 - Les films et séries présents **sur un seul des deux serveurs** sont signalés : encart sur la page Activité, badge « Absent de Jellyfin / Plex » et filtre « Sur un seul serveur » dans la médiathèque. Seuls les serveurs activés et déjà synchronisés comptent ; une bibliothèque non surveillée sur un serveur fera apparaître ses médias comme absents.

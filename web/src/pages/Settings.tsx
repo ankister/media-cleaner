@@ -73,7 +73,7 @@ export default function Settings() {
       <Servers />
       {s && (
         <>
-          <Section title="Nettoyage" description="Un film ou une série entière devient candidat quand personne ne l'a regardé depuis ce délai, sur aucun serveur. S'il n'a jamais été vu, le délai part de sa date d'ajout.">
+          <Section title="Nettoyage" description="Un film ou une série entière devient candidat quand personne ne l'a regardé depuis ce délai, sur aucun serveur. S'il n'a jamais été vu, ou s'il a été rajouté depuis, le délai part de sa date d'ajout.">
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Délai sans lecture (jours)" hint={`${(s.thresholdDays / 365).toFixed(1).replace(".", ",")} an(s)`}>
                 <input type="number" min={1} className="input" value={s.thresholdDays} onChange={(e) => set("thresholdDays", Number(e.target.value))} />

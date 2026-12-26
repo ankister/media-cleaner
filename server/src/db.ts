@@ -171,6 +171,11 @@ const MIGRATIONS: string[] = [
   ALTER TABLE media_refs ADD COLUMN files_missing INTEGER;
   ALTER TABLE media_refs ADD COLUMN files_total INTEGER;
   `,
+  // v5: when a media appears in (or comes back to) a library already followed, date of the sync that did
+  // not have it yet. Servers can report an older date, taken from the files: added_at never goes below.
+  `
+  ALTER TABLE media_items ADD COLUMN absent_at INTEGER;
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {

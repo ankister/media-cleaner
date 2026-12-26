@@ -121,7 +121,7 @@ export class DeletionService {
     };
     if (!row || row.removed_at) return dismiss("Média introuvable sur les serveurs");
     const r = evaluate({ addedAt: row.added_at, lastWatchedAt: row.last_watched_at, excluded: !!row.excluded }, now, getSettings(db).thresholdDays);
-    if (!r.eligible) return dismiss(row.excluded ? "Exclu de la surveillance" : "Visionné récemment, suppression annulée");
+    if (!r.eligible) return dismiss(row.excluded ? "Exclu de la surveillance" : "Visionné ou ajouté récemment, suppression annulée");
 
     const media = loadMediaForDeletion(db, c.media_id);
     if (!media) return dismiss("Média introuvable");

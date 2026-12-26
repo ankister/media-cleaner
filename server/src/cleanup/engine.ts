@@ -19,14 +19,18 @@ export interface EvalResult {
 /**
  * Never watched: the clock starts at the date the item was added.
  * Watched at least once: the clock restarts at the latest play, whoever watched it and on whichever server.
+ * Added again after its latest play: the servers remember the old plays, but the clock starts at the new date.
  */
 export function evaluate(item: EvalInput, now: number, thresholdDays: number): EvalResult {
-  const referenceType = item.lastWatchedAt ? "watched" : item.addedAt ? "added" : null;
-  const referenceAt = item.lastWatchedAt ?? item.addedAt ?? null;
+  const referenceAt = Math.max(item.lastWatchedAt ?? 0, item.addedAt ?? 0) || null;
+  const referenceType = referenceAt === null ? null : referenceAt === item.lastWatchedAt ? "watched" : "added";
   if (referenceAt === null) return { eligible: false, referenceAt, referenceType, daysInactive: null };
   const daysInactive = Math.floor((now - referenceAt) / DAY_MS);
   return { eligible: !item.excluded && daysInactive >= thresholdDays, referenceAt, referenceType, daysInactive };
 }
+
+/** Same reference date as evaluate(), in SQL (on alias `m` = media_items). */
+export const referenceAtSql = "NULLIF(MAX(COALESCE(m.last_watched_at, 0), COALESCE(m.added_at, 0)), 0)";
 
 interface MediaRow {
   id: number;
@@ -107,7 +111,7 @@ export function runEvaluation(db: DB, now = Date.now(), mediaId?: number): NewCa
           sizeBytes: m.size_bytes,
         });
       } else if (open && c.status !== "deleting") {
-        withdraw.run(now, m.excluded ? "Exclu de la surveillance" : "Visionné récemment ou délai modifié", c.id);
+        withdraw.run(now, m.excluded ? "Exclu de la surveillance" : "Visionné ou ajouté récemment, ou délai modifié", c.id);
       }
     }
     // Items gone from every server can no longer be deleted by us.

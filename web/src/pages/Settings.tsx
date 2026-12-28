@@ -102,6 +102,7 @@ export default function Settings() {
               <Field label="URL du webhook" hint="Paramètres du salon > Intégrations > Webhooks.">
                 <input className="input" value={s.discord.webhookUrl} onChange={(e) => set("discord.webhookUrl", e.target.value)} placeholder="https://discord.com/api/webhooks/…" />
               </Field>
+              <Schedule value={s.discord.schedule} onChange={(k, v) => set(`discord.schedule.${k}`, v)} />
             </Channel>
 
             <Channel title="Telegram" enabled={s.telegram.enabled} onToggle={(v) => set("telegram.enabled", v)} onTest={() => test("telegram")}>
@@ -151,6 +152,54 @@ export default function Settings() {
         </>
       )}
       <Password />
+    </div>
+  );
+}
+
+const WEEKDAYS = [[1, "Lundi"], [2, "Mardi"], [3, "Mercredi"], [4, "Jeudi"], [5, "Vendredi"], [6, "Samedi"], [0, "Dimanche"]] as const;
+
+function Schedule({ value: v, onChange }: { value: any; onChange: (key: string, value: unknown) => void }) {
+  const { data: next } = useApi<{ label: string | null; timeZone: string }>(`/notifications/next?${new URLSearchParams(v)}`);
+  const immediate = v.mode === "immediate";
+  return (
+    <div>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Quand prévenir">
+          <select className="input" value={v.mode} onChange={(e) => onChange("mode", e.target.value)}>
+            <option value="monthly">Une fois par mois</option>
+            <option value="weekly">Une fois par semaine</option>
+            <option value="daily">Une fois par jour</option>
+            <option value="immediate">Immédiatement</option>
+          </select>
+        </Field>
+        {v.mode === "monthly" && (
+          <Field label="Jour du mois" hint={v.day > 28 ? "Le dernier jour pour les mois plus courts." : undefined}>
+            <select className="input" value={v.day} onChange={(e) => onChange("day", Number(e.target.value))}>
+              {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{i === 0 ? "1er" : i + 1}</option>)}
+            </select>
+          </Field>
+        )}
+        {v.mode === "weekly" && (
+          <Field label="Jour de la semaine">
+            <select className="input" value={v.weekday} onChange={(e) => onChange("weekday", Number(e.target.value))}>
+              {WEEKDAYS.map(([n, label]) => <option key={n} value={n}>{label}</option>)}
+            </select>
+          </Field>
+        )}
+        {!immediate && (
+          <Field label="Heure">
+            <select className="input" value={v.hour} onChange={(e) => onChange("hour", Number(e.target.value))}>
+              {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}
+            </select>
+          </Field>
+        )}
+      </div>
+      <p className="mt-2 text-xs text-ink-2">
+        {immediate
+          ? "Un message à chaque événement : nouvelles propositions, suppressions, erreurs de synchronisation."
+          : "Un seul message récapitulatif : médias à valider, suppressions et erreurs de synchronisation. Rien n'est envoyé entre-temps, ni s'il n'y a rien à signaler."}
+      </p>
+      {!immediate && next?.label && <p className="mt-1 text-xs text-ink">Prochain envoi : {next.label} ({next.timeZone})</p>}
     </div>
   );
 }

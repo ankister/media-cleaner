@@ -1,4 +1,5 @@
 import type { DB } from "./db.js";
+import { validateSchedule, type NotifySchedule } from "./notify/schedule.js";
 
 export interface Settings {
   /** Days without any play (or since added, if never watched) before an item is proposed. */
@@ -13,7 +14,7 @@ export interface Settings {
   publicUrl: string;
   notifyOnNewCandidates: boolean;
   notifyOnDeletion: boolean;
-  discord: { enabled: boolean; webhookUrl: string };
+  discord: { enabled: boolean; webhookUrl: string; schedule: NotifySchedule };
   telegram: { enabled: boolean; botToken: string; chatId: string };
   email: {
     enabled: boolean;
@@ -35,7 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   publicUrl: "",
   notifyOnNewCandidates: true,
   notifyOnDeletion: true,
-  discord: { enabled: false, webhookUrl: "" },
+  discord: { enabled: false, webhookUrl: "", schedule: { mode: "monthly", day: 1, weekday: 1, hour: 9 } },
   telegram: { enabled: false, botToken: "", chatId: "" },
   email: { enabled: false, host: "", port: 587, secure: false, user: "", password: "", from: "", to: "" },
 };
@@ -100,5 +101,6 @@ function validate(s: Settings) {
   int(s.pollIntervalSeconds, 5, 3600, "L'intervalle de suivi");
   int(s.syncIntervalHours, 1, 168, "L'intervalle de synchronisation");
   int(s.email.port, 1, 65535, "Le port SMTP");
+  validateSchedule(s.discord.schedule);
   if (!["jellyfin", "plex"].includes(s.deletePreference)) throw new Error("Serveur de suppression invalide");
 }

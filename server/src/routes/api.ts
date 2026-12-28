@@ -14,6 +14,7 @@ import { identifyApply, identifyInfo, identifySearch } from "../library/identify
 import type { DeletionService } from "../cleanup/deleter.js";
 import type { SessionTracker } from "../tracking/poller.js";
 import { sendTo, type Channel } from "../notify/index.js";
+import { nextSlot, validateSchedule, type NotifySchedule } from "../notify/schedule.js";
 
 interface Deps {
   db: DB;
@@ -495,6 +496,20 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     } catch (err) {
       return reply.code(400).send({ error: (err as Error).message });
     }
+  });
+
+  // Computed here because the time zone that counts is the container's, not the browser's.
+  app.get<{ Querystring: Record<string, string> }>("/api/notifications/next", async (req, reply) => {
+    const q = req.query;
+    const schedule = { mode: q.mode, day: Number(q.day), weekday: Number(q.weekday), hour: Number(q.hour) } as NotifySchedule;
+    try {
+      validateSchedule(schedule);
+    } catch (err) {
+      return reply.code(400).send({ error: (err as Error).message });
+    }
+    const at = nextSlot(schedule, Date.now());
+    const fmt = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return { at, label: at && fmt.format(at), timeZone: fmt.resolvedOptions().timeZone };
   });
 
   // ---------- In-app notifications ----------

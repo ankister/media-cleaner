@@ -11,6 +11,9 @@ export interface Message {
   path?: string;
 }
 
+/** Also used to find these errors again when building the Discord summary. */
+export const SYNC_ERROR_TITLE = "Synchronisation incomplète";
+
 export type Channel = "discord" | "telegram" | "email";
 
 function link(s: Settings, path?: string) {
@@ -82,17 +85,22 @@ export async function sendTo(channel: Channel, s: Settings, msg: Message) {
   }
 }
 
-/** In-app notification plus every enabled channel. Never throws. */
-export async function notify(db: DB, log: FastifyBaseLogger, msg: Message) {
+/** In-app notification only. */
+export function record(db: DB, msg: Message) {
   db.prepare("INSERT INTO notifications (created_at, level, title, body) VALUES (?, ?, ?, ?)").run(
     Date.now(),
     msg.level ?? "info",
     msg.title,
     msg.lines.join("\n"),
   );
+}
+
+/** In-app notification plus every enabled channel. Discord waits for its summary unless set to "immediate". Never throws. */
+export async function notify(db: DB, log: FastifyBaseLogger, msg: Message) {
+  record(db, msg);
   const s = getSettings(db);
   const channels: Channel[] = [];
-  if (s.discord.enabled) channels.push("discord");
+  if (s.discord.enabled && s.discord.schedule.mode === "immediate") channels.push("discord");
   if (s.telegram.enabled) channels.push("telegram");
   if (s.email.enabled) channels.push("email");
   await Promise.all(

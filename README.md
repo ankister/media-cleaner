@@ -51,7 +51,7 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 - Juste avant de supprimer, l'éligibilité est revérifiée : un média regardé entre-temps, exclu ou en cours de lecture n'est jamais supprimé.
 - Liste d'exclusions (film ou série entière) et journal des suppressions avec l'espace libéré.
 
-**Notifications** : dans l'application, Discord (webhook), Telegram (bot) et e-mail (SMTP), pour les nouvelles propositions et le résultat des suppressions.
+**Notifications** : dans l'application, Discord (webhook), Telegram (bot) et e-mail (SMTP), pour les nouvelles propositions et le résultat des suppressions. Discord envoie un seul récapitulatif, par défaut le 1er du mois à 9 h ; la fréquence (mois, semaine, jour ou immédiat), le jour et l'heure se choisissent dans les réglages.
 
 **Interface** web responsive (mobile et ordinateur), un compte administrateur unique.
 
@@ -105,7 +105,7 @@ Tout se règle dans **Réglages** :
 |---|---|---|
 | `PORT` | `3000` | Port de l'interface |
 | `DATA_DIR` | `/config` | Base SQLite et réglages |
-| `TZ` | `Europe/Paris` | Fuseau horaire (statistiques par jour) |
+| `TZ` | `Europe/Paris` | Fuseau horaire (statistiques par jour, heure du récapitulatif Discord) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 
 ## Fonctionnement

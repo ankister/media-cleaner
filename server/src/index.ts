@@ -7,6 +7,7 @@ import { config } from "./config.js";
 import { openDb } from "./db.js";
 import { registerAuth } from "./auth.js";
 import { registerApi } from "./routes/api.js";
+import { registerFiles } from "./routes/files.js";
 import { getSettings, type Settings } from "./settings.js";
 import { SessionTracker } from "./tracking/poller.js";
 import { DeletionService } from "./cleanup/deleter.js";
@@ -65,6 +66,8 @@ registerApi(app, {
     digest.settingsChanged();
   },
 });
+
+await app.register(registerFiles, { db });
 
 if (fs.existsSync(config.webDir)) {
   await app.register(fastifyStatic, { root: config.webDir });

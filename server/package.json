@@ -12,6 +12,7 @@
     "@fastify/cookie": "^11.1.6",
     "@fastify/static": "^11.0.0",
     "better-sqlite3": "^13.2.0",
+    "fast-xml-parser": "^5.12.2",
     "fastify": "^5.12.10",
     "nodemailer": "^10.6.8"
   },

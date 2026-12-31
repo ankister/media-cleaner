@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { NavLink, Route, Routes, useLocation } from "react-router-dom";
-import { Activity, BarChart3, Bell, Clapperboard, History as HistoryIcon, LogOut, Menu, Settings as SettingsIcon, ShieldOff, Trash2, X, Archive } from "lucide-react";
+import { Activity, BarChart3, Bell, Clapperboard, FolderOpen, History as HistoryIcon, LogOut, Menu, Settings as SettingsIcon, ShieldOff, Trash2, X, Archive } from "lucide-react";
 import { api } from "./api";
 import { useApi } from "./hooks";
 import { Spinner, ToastProvider } from "./components/ui";
@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import History from "./pages/History";
 import Stats from "./pages/Stats";
 import Library from "./pages/Library";
+import Files from "./pages/Files";
 import Cleanup from "./pages/Cleanup";
 import Exclusions from "./pages/Exclusions";
 import Deletions from "./pages/Deletions";
@@ -49,6 +50,7 @@ const NAV = [
   { to: "/history", label: "Historique", icon: HistoryIcon },
   { to: "/stats", label: "Statistiques", icon: BarChart3 },
   { to: "/library", label: "Médiathèque", icon: Clapperboard },
+  { to: "/files", label: "Fichiers", icon: FolderOpen },
   { to: "/cleanup", label: "Nettoyage", icon: Trash2, badge: true },
   { to: "/exclusions", label: "Exclusions", icon: ShieldOff },
   { to: "/deletions", label: "Suppressions", icon: Archive },
@@ -125,7 +127,7 @@ function Layout({ username, onLogout }: { username: string | null; onLogout: () 
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-bg/90 px-4 backdrop-blur lg:justify-end">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-line bg-bg/90 px-4 backdrop-blur lg:justify-end">
           <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Ouvrir le menu">
             <Menu size={22} />
           </button>
@@ -138,6 +140,7 @@ function Layout({ username, onLogout }: { username: string | null; onLogout: () 
             <Route path="/history" element={<History />} />
             <Route path="/stats" element={<Stats />} />
             <Route path="/library" element={<Library />} />
+            <Route path="/files" element={<Files />} />
             <Route path="/cleanup" element={<Cleanup />} />
             <Route path="/exclusions" element={<Exclusions />} />
             <Route path="/deletions" element={<Deletions />} />

@@ -176,6 +176,18 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE media_items ADD COLUMN absent_at INTEGER;
   `,
+  // v6: WebDAV connections of the file explorer.
+  `
+  CREATE TABLE webdav_servers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    url TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    password TEXT NOT NULL DEFAULT '',
+    insecure INTEGER NOT NULL DEFAULT 0,  -- accept a self-signed certificate
+    created_at INTEGER NOT NULL
+  );
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {

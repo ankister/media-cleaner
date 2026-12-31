@@ -52,6 +52,13 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 - Juste avant de supprimer, l'éligibilité est revérifiée : un média regardé entre-temps, exclu ou en cours de lecture n'est jamais supprimé.
 - Liste d'exclusions (film ou série entière) et journal des suppressions avec l'espace libéré.
 
+**Fichiers (WebDAV)**
+- Deux fenêtres côte à côte pour ranger ses fichiers : copier, déplacer (boutons, couper-coller ou glisser-déposer), renommer, créer un dossier, envoyer, télécharger et supprimer (avec confirmation).
+- Les connexions se renseignent sur la page **Fichiers** : adresse, identifiant et mot de passe (authentification Basic). Chaque fenêtre choisit la sienne.
+- Un fichier existant n'est jamais remplacé : l'élément est laissé en place et signalé.
+- Les opérations continuent si la page est fermée, mais pas si le conteneur redémarre. Entre deux serveurs différents, les fichiers passent par Media Cleaner et l'original n'est supprimé qu'une fois la copie complète vérifiée.
+- Après un rangement, **Analyser les bibliothèques** (page Médiathèque) met Plex et Jellyfin à jour.
+
 **Notifications** : dans l'application, Discord (webhook), Telegram (bot) et e-mail (SMTP), pour les nouvelles propositions et le résultat des suppressions. Discord envoie un seul récapitulatif, par défaut le 1er du mois à 9 h ; la fréquence (mois, semaine, jour ou immédiat), le jour et l'heure se choisissent dans les réglages.
 
 **Interface** web responsive (mobile et ordinateur), un compte administrateur unique.

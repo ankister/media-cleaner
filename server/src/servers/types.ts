@@ -120,6 +120,15 @@ export interface DiagnosticLine {
   detail: string;
 }
 
+/** Library scan of a server. Plex only tells whether one is running. */
+export interface ScanTask {
+  running: boolean;
+  progress: number | null;
+  lastEnd: string | null;
+  lastStatus: string | null;
+  lastError: string | null;
+}
+
 export interface MediaServerClient {
   diagnose(): Promise<DiagnosticLine[]>;
   readonly type: ServerType;
@@ -138,6 +147,10 @@ export interface MediaServerClient {
   applyMatch(id: string, kind: MediaKind, result: IdentifyResult): Promise<LibraryItem>;
   deleteItem(externalId: string): Promise<void>;
   refreshLibrary(libraryId: string): Promise<void>;
+  readonly scansPerLibrary?: boolean;
+  scanTask(): Promise<ScanTask>;
+  /** Asks the server to look for new and removed files in its libraries. */
+  startScan(): Promise<void>;
   /** Returns an authenticated URL to fetch a poster. Only ever used server-side. */
   imageUrl(thumbOrId: string, height: number): string;
 }

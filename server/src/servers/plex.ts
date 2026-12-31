@@ -1,4 +1,4 @@
-import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
+import { ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ScanTask, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 
@@ -18,8 +18,12 @@ export function normalizePlexGuid(id: string): string | null {
   return null;
 }
 
+/** A boolean, or "0" / "1" depending on the version. */
+const isRefreshing = (section: any) => section.refreshing === true || Number(section.refreshing) === 1;
+
 export class PlexClient implements MediaServerClient {
   readonly type = "plex" as const;
+  readonly scansPerLibrary = true;
   private base: string;
   private accounts: Map<string, string> | null = null;
 
@@ -52,11 +56,14 @@ export class PlexClient implements MediaServerClient {
     return { name: r.MediaContainer?.friendlyName ?? "Plex", version: r.MediaContainer?.version ?? "?" };
   }
 
-  async getLibraries(): Promise<Library[]> {
+  /** Movie and show libraries, as Plex describes them. */
+  private async sections(): Promise<any[]> {
     const r = await this.get<any>("/library/sections");
-    return (r.MediaContainer?.Directory ?? [])
-      .filter((d: any) => d.type === "movie" || d.type === "show")
-      .map((d: any) => ({ id: String(d.key), name: d.title, kind: d.type }));
+    return (r.MediaContainer?.Directory ?? []).filter((d: any) => d.type === "movie" || d.type === "show");
+  }
+
+  async getLibraries(): Promise<Library[]> {
+    return (await this.sections()).map((d: any) => ({ id: String(d.key), name: d.title, kind: d.type }));
   }
 
   async getItems(library: Library): Promise<LibraryItem[]> {
@@ -311,6 +318,15 @@ export class PlexClient implements MediaServerClient {
 
   async refreshLibrary(libraryId: string) {
     await this.get(`/library/sections/${encodeURIComponent(libraryId)}/refresh`);
+  }
+
+  async scanTask(): Promise<ScanTask> {
+    const running = (await this.sections()).some(isRefreshing);
+    return { running, progress: null, lastEnd: null, lastStatus: null, lastError: null };
+  }
+
+  async startScan() {
+    for (const s of await this.sections()) if (!isRefreshing(s)) await this.refreshLibrary(String(s.key));
   }
 
   imageUrl(thumb: string, height: number) {

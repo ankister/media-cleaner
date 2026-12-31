@@ -1,4 +1,4 @@
-import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
+import { HttpError, ShowSizes, httpJson, trimUrl, type DiagnosticLine, type IdentifyQuery, type IdentifyResult, type ImportedPlay, type Library, type LibraryItem, type LiveSession, type MediaServerClient, type ScanTask, type ItemDetails, type MediaKind, type WatchImport, type WatchMark } from "./types.js";
 
 const PAGE = 500;
 const TICKS_PER_MS = 10_000;
@@ -11,15 +11,6 @@ export function normalizeJellyfinGuids(providerIds: Record<string, string> | und
     if (key === "imdb" || key === "tmdb" || key === "tvdb") out.push(`${key}:${v}`);
   }
   return out;
-}
-
-/** Jellyfin's "Scan media library" scheduled task. */
-export interface ScanTask {
-  running: boolean;
-  progress: number | null;
-  lastEnd: string | null;
-  lastStatus: string | null;
-  lastError: string | null;
 }
 
 export class JellyfinClient implements MediaServerClient {
@@ -202,6 +193,7 @@ export class JellyfinClient implements MediaServerClient {
     }
   }
 
+  /** Jellyfin's "Scan media library" scheduled task. */
   async scanTask(): Promise<ScanTask> {
     const t = (await this.get<any[]>("/ScheduledTasks")).find((x) => x.Key === "RefreshLibrary");
     if (!t) throw new Error("Tâche d'analyse introuvable sur Jellyfin");

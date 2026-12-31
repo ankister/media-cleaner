@@ -6,8 +6,8 @@ import { checkFiles, checkServerFiles, filesSummary, isInside, mediaFiles } from
 import { LibraryScans } from "./scan.js";
 import { upsertItem } from "./sync.js";
 import { getServer } from "../servers/registry.js";
-import type { ScanTask } from "../servers/jellyfin.js";
-import type { LibraryItem } from "../servers/types.js";
+import { PlexClient } from "../servers/plex.js";
+import type { LibraryItem, ScanTask } from "../servers/types.js";
 
 const log = { info() {}, warn() {}, error() {} } as any;
 const disk = (...present: string[]) => ({ pathExists: async (p: string) => present.includes(p), folderHasContent: async () => true });
@@ -88,7 +88,7 @@ describe("check of a server", () => {
   });
 });
 
-describe("jellyfin scan", () => {
+describe("library scan", () => {
   const task = (over: Partial<ScanTask>): ScanTask => ({ running: false, progress: null, lastEnd: "a", lastStatus: "Completed", lastError: null, ...over });
   async function run(steps: ScanTask[], startTimeoutMs = 1000) {
     let started = 0;
@@ -106,6 +106,33 @@ describe("jellyfin scan", () => {
   });
   it("follows a scan already running instead of restarting it", async () => {
     expect(await run([task({ running: true }), task({ lastEnd: "b" })])).toMatchObject({ started: 0, synced: 1, state: "done" });
+  });
+  it("scans each Plex library and waits until none is being scanned", async () => {
+    const refreshed: string[] = [];
+    // Looks at the libraries: before, startScan, then one per poll. Shows were already being scanned.
+    const looks = [["2"], ["2"], ["1", "2"], ["1"], [], []];
+    const api = http.createServer((req, res) => {
+      const m = req.url!.match(/sections\/(\d)\/refresh$/);
+      if (m) return refreshed.push(m[1]), res.end();
+      const now = looks.length > 1 ? looks.shift()! : looks[0];
+      const Directory = [["1", "movie"], ["2", "show"], ["3", "artist"]].map(([key, type]) => ({ key, type, title: key, refreshing: now.includes(key) }));
+      res.end(JSON.stringify({ MediaContainer: { Directory } }));
+    });
+    await new Promise<void>((r) => api.listen(0, "127.0.0.1", r));
+    try {
+      let synced = 0;
+      const scans = new LibraryScans(log, 1);
+      const { finished } = await scans.start(1, new PlexClient(`http://127.0.0.1:${(api.address() as AddressInfo).port}`, "t"), async () => synced++);
+      await finished;
+      expect(refreshed).toEqual(["1"]);
+      expect(looks).toHaveLength(1);
+      expect({ synced, ...scans.get(1)! }).toMatchObject({ synced: 1, state: "done" });
+      // Over before the first look: still ends, without an error.
+      await (await scans.start(1, { scansPerLibrary: true, scanTask: async () => task({ lastEnd: null }), startScan: async () => {} }, async () => synced++)).finished;
+      expect({ synced, ...scans.get(1)! }).toMatchObject({ synced: 2, state: "done" });
+    } finally {
+      api.close();
+    }
   });
   it("reports a failed scan and a scan that never starts", async () => {
     expect(await run([task({}), task({ lastEnd: "b", lastStatus: "Failed", lastError: "SQLite Error" })])).toMatchObject({ synced: 0, state: "error", error: expect.stringContaining("SQLite Error") });

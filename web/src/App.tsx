@@ -127,7 +127,7 @@ function Layout({ username, onLogout }: { username: string | null; onLogout: () 
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-bg/90 px-4 backdrop-blur lg:justify-end">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between border-b border-line bg-bg/90 px-4 backdrop-blur lg:justify-end">
           <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Ouvrir le menu">
             <Menu size={22} />
           </button>

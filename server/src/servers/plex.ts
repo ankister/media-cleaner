@@ -68,6 +68,7 @@ export class PlexClient implements MediaServerClient {
 
   async getItems(library: Library): Promise<LibraryItem[]> {
     const items: LibraryItem[] = [];
+    const trashed = new Set<string>();
     for (let start = 0; ; start += PAGE) {
       const r = await this.get<any>(`/library/sections/${library.id}/all?includeGuids=1`, {
         "X-Plex-Container-Start": String(start),
@@ -77,12 +78,31 @@ export class PlexClient implements MediaServerClient {
       for (const m of meta) {
         if (m.type !== "movie" && m.type !== "show") continue;
         items.push(this.toItem(m));
+        if (await this.isTrashed(m)) trashed.add(String(m.ratingKey));
       }
       // totalSize is not always present: only stop on a short page or when the known total is reached.
       const total = r.MediaContainer?.totalSize;
       if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
-    return items;
+    // Everything gone at once is a disk that is not mounted, not a clean-up: keep what is known.
+    return trashed.size === items.length ? items : items.filter((i) => !trashed.has(i.externalId));
+  }
+
+  /**
+   * Unless told to empty its trash after each scan, Plex keeps the entries whose files are gone and marks
+   * them with `deletedAt`. A movie has it once all its versions are gone, but a show as soon as one
+   * episode is: only its episodes tell whether the whole show is gone.
+   */
+  private async isTrashed(m: any): Promise<boolean> {
+    if (!m.deletedAt) return false;
+    if (m.type === "movie") return true;
+    try {
+      const r = await this.get<any>(`/library/metadata/${encodeURIComponent(m.ratingKey)}/allLeaves`, undefined, 120_000);
+      const episodes: any[] = r.MediaContainer?.Metadata ?? [];
+      return episodes.length > 0 && episodes.every((e) => e.deletedAt);
+    } catch {
+      return false; // unsure: keep the show
+    }
   }
 
   private toItem(m: any): LibraryItem {
@@ -168,6 +188,7 @@ export class PlexClient implements MediaServerClient {
 
   async getShowSizes(library: Library): Promise<Map<string, number>> {
     const sizes = new ShowSizes();
+    const present = new ShowSizes(); // without the episodes in the trash
     for (let start = 0; ; start += PAGE) {
       // type=4: episodes
       const r = await this.get<any>(
@@ -179,12 +200,16 @@ export class PlexClient implements MediaServerClient {
       for (const e of meta) {
         const show = e.grandparentRatingKey ? String(e.grandparentRatingKey) : idFromKey(e.grandparentKey);
         if (!show) continue;
-        for (const media of e.Media ?? []) for (const p of media.Part ?? []) sizes.add(show, p.file ?? null, p.size);
+        for (const media of e.Media ?? []) for (const p of media.Part ?? []) {
+          sizes.add(show, p.file ?? null, p.size);
+          if (!e.deletedAt) present.add(show, p.file ?? null, p.size);
+        }
       }
       const total = r.MediaContainer?.totalSize;
       if (meta.length < PAGE || (typeof total === "number" && start + PAGE >= total)) break;
     }
-    return sizes.totals;
+    // As in getItems: everything in the trash means an unmounted disk.
+    return present.totals.size ? present.totals : sizes.totals;
   }
 
   private async getAccounts() {

@@ -153,13 +153,13 @@ export class JellyfinClient implements MediaServerClient {
     return new Map(folders.map((f) => [String(f.ItemId), (f.Locations ?? []) as string[]]));
   }
 
-  /** File of each movie, folder of each show. */
-  async itemPaths(ids: string[]): Promise<Map<string, string>> {
+  /** File of each movie, folder of each show; null when it has none. Entries Jellyfin no longer has are left out. */
+  async itemPaths(ids: string[]): Promise<Map<string, string | null>> {
     const uid = await this.adminId();
-    const out = new Map<string, string>();
+    const out = new Map<string, string | null>();
     for (let i = 0; i < ids.length; i += 100) {
       const r = await this.get<any>(`/Users/${uid}/Items?Ids=${ids.slice(i, i + 100).join(",")}&Fields=Path&EnableImages=false&EnableUserData=false`);
-      for (const it of r.Items ?? []) if (it.Path) out.set(String(it.Id), it.Path);
+      for (const it of r.Items ?? []) out.set(String(it.Id), it.Path || null);
     }
     return out;
   }

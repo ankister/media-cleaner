@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { DB } from "../db.js";
 import { JellyfinClient } from "../servers/jellyfin.js";
 import { clientFor, listServers } from "../servers/registry.js";
-import type { MediaKind, ServerRow } from "../servers/types.js";
+import { HttpError, type MediaKind, type ServerRow } from "../servers/types.js";
 
 /**
  * Jellyfin can keep an entry whose files are gone. States stored on its media_refs:
@@ -80,7 +80,18 @@ export async function checkServerFiles(db: DB, server: ServerRow, log: FastifyBa
     }
     const paths = await client.itemPaths(suspects.map((s) => s.external_id));
     await forEachParallel(suspects, async (s) => {
-      const episodes = s.kind === "show" ? await client.episodePaths(s.external_id) : [];
+      // Deleted from Jellyfin since the sync listed it, minutes ago: the next sync forgets it.
+      if (!paths.has(s.external_id)) return;
+      let episodes: string[] = [];
+      if (s.kind === "show") {
+        try {
+          episodes = await client.episodePaths(s.external_id);
+        } catch (err) {
+          // Jellyfin answers 400 when the show does not exist: deleted just now?
+          if (err instanceof HttpError && err.status === 400 && !(await client.itemPaths([s.external_id])).has(s.external_id)) return;
+          throw err;
+        }
+      }
       results.set(s.id, await checkFiles(client, roots.get(s.library_id) ?? [], s.kind, paths.get(s.external_id) ?? null, episodes));
     });
   }

@@ -88,6 +88,44 @@ describe("check of a server", () => {
   });
 });
 
+describe("entries deleted from Jellyfin during a sync", () => {
+  /** Shows "before" (gone when the check starts), "during" (gone right after) and "here". `broken`: answers 400 but still exists. */
+  async function check(broken: boolean) {
+    let lookups = 0;
+    const api = http.createServer((req, res) => {
+      const url = new URL(req.url!, "http://x");
+      const json = (v: unknown) => res.end(JSON.stringify(v));
+      if (url.pathname === "/Users") return json([{ Id: "u", Policy: { IsAdministrator: true } }]);
+      if (url.pathname === "/Library/VirtualFolders") return json([{ ItemId: "L", Locations: ["/tv"] }]);
+      if (url.pathname === "/Environment/DirectoryContents") return json([{ Name: "x" }]);
+      if (url.pathname === "/Environment/ValidatePath") return res.writeHead(204).end();
+      const parent = url.searchParams.get("ParentId");
+      if (parent === "here") return json({ Items: [{ Id: "e", Path: "/tv/here/1.mkv" }] });
+      if (parent) return res.writeHead(400).end("Error processing request.");
+      const existing = lookups++ && !broken ? ["here"] : ["here", "during"];
+      json({ Items: url.searchParams.get("Ids")!.split(",").filter((id) => existing.includes(id)).map((Id) => ({ Id, Path: `/tv/${Id}` })) });
+    });
+    await new Promise<void>((r) => api.listen(0, "127.0.0.1", r));
+    try {
+      const db = openDb(":memory:");
+      db.prepare("INSERT INTO servers (id, type, name, url, token, created_at) VALUES (2, 'jellyfin', 'Jellyfin', ?, 't', 0)").run(`http://127.0.0.1:${(api.address() as AddressInfo).port}`);
+      for (const id of ["before", "during", "here"])
+        upsertItem(db, 2, { id: "L", name: "Séries" }, { externalId: id, kind: "show", title: id, year: 2020, addedAt: 1, guids: [], sizeBytes: null, thumb: null, lastViewedAt: null } satisfies LibraryItem, 1);
+      await checkServerFiles(db, getServer(db, 2)!, log);
+      return db.prepare("SELECT external_id AS id, files_state AS s, files_total AS n FROM media_refs ORDER BY id").all();
+    } finally {
+      api.close();
+    }
+  }
+
+  it("skips them and still checks the others", async () => {
+    expect(await check(false)).toEqual([{ id: "before", s: null, n: null }, { id: "during", s: null, n: null }, { id: "here", s: null, n: 1 }]);
+  });
+  it("still reports a 400 about an entry that exists", async () => {
+    await expect(check(true)).rejects.toThrow("HTTP 400");
+  });
+});
+
 describe("library scan", () => {
   const task = (over: Partial<ScanTask>): ScanTask => ({ running: false, progress: null, lastEnd: "a", lastStatus: "Completed", lastError: null, ...over });
   async function run(steps: ScanTask[], startTimeoutMs = 1000) {

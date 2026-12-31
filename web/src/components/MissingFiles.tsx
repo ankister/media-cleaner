@@ -1,50 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect } from "react";
 import { FileX, HardDrive, ScanLine } from "lucide-react";
-import { api, type FilesServer } from "../api";
+import type { FilesServer } from "../api";
 import { useApi } from "../hooks";
-import { Modal, useToast } from "./ui";
+import { scanLabel, type Scans } from "./ScanLibraries";
 
 /** Jellyfin entries whose files are gone, with a button to start Jellyfin's own scan. */
-export function MissingFiles({ filtered, onShow, onChanged }: { filtered: boolean; onShow: () => void; onChanged: () => void }) {
-  const [fast, setFast] = useState(false);
-  const { data, reload } = useApi<FilesServer[]>("/files", fast ? 3_000 : 60_000);
-  const [confirming, setConfirming] = useState<FilesServer | null>(null);
-  const [busy, setBusy] = useState(false);
-  const wasActive = useRef(new Set<number>());
-  const toast = useToast();
-
-  const active = (s: FilesServer) => s.scan?.state === "scanning" || s.scan?.state === "syncing";
+export function MissingFiles({ filtered, onShow, scans }: { filtered: boolean; onShow: () => void; scans: Scans }) {
+  const { data, reload } = useApi<FilesServer[]>("/files", 60_000);
   useEffect(() => {
-    if (!data) return;
-    setFast(data.some(active));
-    for (const s of data) {
-      if (active(s)) wasActive.current.add(s.id);
-      else if (wasActive.current.delete(s.id)) {
-        if (s.scan?.state === "error") toast("bad", `${s.name} : ${s.scan.error}`);
-        else toast("good", `Analyse de ${s.name} terminée`);
-        onChanged();
-      }
-    }
-  }, [data]);
+    if (scans.finished) void reload();
+  }, [scans.finished, reload]);
 
-  const start = async () => {
-    if (!confirming) return;
-    setBusy(true);
-    try {
-      await api(`/servers/${confirming.id}/scan`, { method: "POST" });
-      setConfirming(null);
-      await reload();
-    } catch (e) {
-      toast("bad", (e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const shown = data?.filter((s) => filtered || active(s) || s.missing + s.partial + s.empty > 0) ?? [];
+  const shown = data?.filter((s) => filtered || scans.isActive(s.id) || s.missing + s.partial + s.empty > 0) ?? [];
   return (
     <>
       {shown.map((s) => {
+        const server = scans.servers.find((x) => x.id === s.id);
+        const scan = server?.scan;
         const count = s.missing + s.partial + s.empty;
         return (
           <div key={s.id} className={`card mb-4 flex flex-col gap-3 p-4 text-sm sm:flex-row sm:items-center ${count ? "border-bad/50" : ""}`}>
@@ -61,32 +33,18 @@ export function MissingFiles({ filtered, onShow, onChanged }: { filtered: boolea
                   <span>{s.unverifiable} fiche(s) non vérifiables : pour {s.name}, le dossier de la bibliothèque est vide ou inaccessible. Vérifiez que le disque est bien monté.</span>
                 </p>
               )}
-              {s.scan?.state === "error" && <p className="text-red-300">{s.scan.error}</p>}
+              {scan?.state === "error" && <p className="text-red-300">{scan.error}</p>}
             </div>
             <div className="flex shrink-0 flex-wrap gap-2">
               {!filtered && count > 0 && <button className="btn-ghost" onClick={onShow}>Voir les fiches</button>}
-              <button className="btn-primary" disabled={active(s)} onClick={() => setConfirming(s)}>
-                <ScanLine size={16} className={active(s) ? "animate-pulse" : ""} />
-                {s.scan?.state === "scanning" ? `Analyse en cours…${s.scan.progress ? ` ${Math.round(s.scan.progress)} %` : ""}` : s.scan?.state === "syncing" ? "Mise à jour…" : "Relancer l'analyse"}
+              <button className="btn-primary" disabled={!server || scans.isActive(s.id)} onClick={() => server && scans.ask([server])}>
+                <ScanLine size={16} className={scans.isActive(s.id) ? "animate-pulse" : ""} />
+                {scanLabel(scan) ?? "Relancer l'analyse"}
               </button>
             </div>
           </div>
         );
       })}
-      <Modal
-        open={!!confirming}
-        onClose={() => setConfirming(null)}
-        title={`Relancer l'analyse de ${confirming?.name ?? "Jellyfin"}`}
-        footer={
-          <>
-            <button className="btn-ghost" onClick={() => setConfirming(null)}>Annuler</button>
-            <button className="btn-primary" onClick={start} disabled={busy}>Lancer l'analyse</button>
-          </>
-        }
-      >
-        <p className="mb-3">{confirming?.name} va analyser toutes ses médiathèques et retirer les fiches dont les fichiers n'existent plus. Aucun fichier n'est supprimé du disque.</p>
-        <p className="text-ink-2">Vérifiez d'abord que tous vos disques sont montés : un média sur un disque débranché serait retiré aussi. L'analyse peut durer longtemps sur une grande médiathèque.</p>
-      </Modal>
     </>
   );
 }

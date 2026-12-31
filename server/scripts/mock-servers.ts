@@ -69,6 +69,9 @@ function scanTask() {
   };
 }
 
+const plexScans = new Map<string, number>();
+const plexScanning = (key: string) => Date.now() - (plexScans.get(key) ?? 0) < SCAN_MS;
+
 /** 10 episodes per show; the last two share one file, which must be counted once. */
 function episodes(gone: Set<string>, showId: (i: number) => string) {
   return catalogue.flatMap((c, i) =>
@@ -95,8 +98,8 @@ const plex = http.createServer((req, res) => {
     return send(res, 200, {
       MediaContainer: {
         Directory: [
-          { key: "1", type: "movie", title: "Films" },
-          { key: "2", type: "show", title: "Séries" },
+          { key: "1", type: "movie", title: "Films", refreshing: plexScanning("1") },
+          { key: "2", type: "show", title: "Séries", refreshing: plexScanning("2") },
           { key: "3", type: "artist", title: "Musique" },
         ],
       },
@@ -174,6 +177,7 @@ const plex = http.createServer((req, res) => {
     return send(res, 200);
   }
   if (/^\/library\/sections\/\d\/refresh$/.test(p)) {
+    plexScans.set(p.split("/")[3], Date.now());
     console.log(`[plex] refresh ${p}`);
     return send(res, 200);
   }

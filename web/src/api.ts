@@ -57,6 +57,13 @@ export interface FilesServer {
   partial: number;
   empty: number;
   unverifiable: number;
+}
+
+/** A media server and the library scan last started from here. */
+export interface ScanServer {
+  id: number;
+  name: string;
+  type: "plex" | "jellyfin";
   scan: { state: "scanning" | "syncing" | "done" | "error"; progress: number | null; error: string | null } | null;
 }
 

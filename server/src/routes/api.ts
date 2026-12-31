@@ -9,7 +9,6 @@ import { DAY_MS, evaluate, runEvaluation, referenceAtSql } from "../cleanup/engi
 import { onlyOnColumn, onlyOnSql, presenceComparable, presenceSummary } from "../library/presence.js";
 import { filesFlaggedSql, filesSummary, mediaFiles } from "../library/files.js";
 import { LibraryScans } from "../library/scan.js";
-import { JellyfinClient } from "../servers/jellyfin.js";
 import { identifyApply, identifyInfo, identifySearch } from "../library/identify.js";
 import type { DeletionService } from "../cleanup/deleter.js";
 import type { SessionTracker } from "../tracking/poller.js";
@@ -141,14 +140,13 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     }
   });
 
-  // Jellyfin's own full scan: it is the one that drops the entries whose files are gone.
+  // The server's own scan: it finds the new files and drops the entries whose files are gone.
   app.post<{ Params: { id: string } }>("/api/servers/:id/scan", async (req, reply) => {
     const s = getServer(db, Number(req.params.id));
-    const client = s && clientFor(s);
-    if (!s || !(client instanceof JellyfinClient)) return reply.code(404).send({ error: "Serveur Jellyfin introuvable" });
+    if (!s?.enabled) return reply.code(404).send({ error: "Serveur introuvable ou désactivé" });
     try {
-      await scans.start(s.id, client, async () => {
-        // A sync already running may have read Jellyfin before the end of the scan.
+      await scans.start(s.id, clientFor(s), async () => {
+        // A sync already running may have read the server before the end of the scan.
         if (isSyncRunning()) await syncAll(db, app.log);
         await deps.runSync();
       });
@@ -158,7 +156,9 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     }
   });
 
-  app.get("/api/files", async () => filesSummary(db).map((s) => ({ ...s, scan: scans.get(s.id) })));
+  app.get("/api/files", async () => filesSummary(db));
+
+  app.get("/api/scans", async () => listServers(db, true).map((s) => ({ id: s.id, name: s.name, type: s.type, scan: scans.get(s.id) })));
 
   // ---------- Images (proxied so tokens never reach the browser) ----------
   app.get<{ Querystring: { server: string; thumb: string; h?: string } }>("/api/image", async (req, reply) => {

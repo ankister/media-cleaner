@@ -8,6 +8,7 @@ import { fmtSize } from "../format";
 import { useApi } from "../hooks";
 import { Empty, ErrorBox, Modal, PageHeader, Pagination, useToast } from "../components/ui";
 import { MissingFiles } from "../components/MissingFiles";
+import { ScanButton, ScanModal, ScanProgress, useScans } from "../components/ScanLibraries";
 import { MediaCard } from "../components/MediaCard";
 
 export default function Library() {
@@ -25,6 +26,7 @@ export default function Library() {
   const [excluding, setExcluding] = useState<Media | null>(null);
   const [deleting, setDeleting] = useState<Media[] | null>(null);
   const [identifying, setIdentifying] = useState<Media | null>(null);
+  const scans = useScans(reload);
   const toast = useToast();
 
   const include = async (m: Media) => {
@@ -35,7 +37,9 @@ export default function Library() {
 
   return (
     <div>
-      <PageHeader title="Médiathèque" subtitle={data ? `${data.total} film(s) et série(s) surveillés${data.totalBytes ? ` · ${fmtSize(data.totalBytes)} sur le disque` : ""}. La musique n'est pas prise en compte.` : undefined} />
+      <PageHeader title="Médiathèque" subtitle={data ? `${data.total} film(s) et série(s) surveillés${data.totalBytes ? ` · ${fmtSize(data.totalBytes)} sur le disque` : ""}. La musique n'est pas prise en compte.` : undefined} actions={<ScanButton scans={scans} />} />
+      <ScanProgress scans={scans} />
+      <ScanModal scans={scans} />
       <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <input className="input" placeholder="Rechercher un titre" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
         <select className="input" value={kind} onChange={(e) => { setKind(e.target.value); setPage(1); }}>
@@ -63,7 +67,7 @@ export default function Library() {
           <option value="size_asc">Taille (les plus petits d'abord)</option>
         </select>
       </div>
-      <MissingFiles filtered={filter === "files"} onShow={() => { setFilter("files"); setPage(1); }} onChanged={reload} />
+      <MissingFiles filtered={filter === "files"} onShow={() => { setFilter("files"); setPage(1); }} scans={scans} />
       {error && <ErrorBox message={error} />}
       {data && data.rows.length === 0 && (
         <Empty icon={<Clapperboard size={28} />} title="Aucun média">

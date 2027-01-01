@@ -14,6 +14,7 @@ import { DeletionService } from "./cleanup/deleter.js";
 import { syncAll } from "./library/sync.js";
 import { notify, SYNC_ERROR_TITLE } from "./notify/index.js";
 import { DiscordDigest, mediaLine } from "./notify/digest.js";
+import { alertSingleServer } from "./notify/single-server.js";
 
 const app = Fastify({ logger: { level: config.logLevel }, trustProxy: true });
 const db = openDb();
@@ -44,6 +45,7 @@ async function runSync() {
     lines.push("Rien ne sera supprimé sans votre validation.");
     await notify(db, log, { title: `${n} média(s) proposé(s) à la suppression`, lines, level: "warning", path: "/cleanup" });
   }
+  await alertSingleServer(db, log, report);
   return report;
 }
 

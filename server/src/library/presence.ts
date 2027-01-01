@@ -13,7 +13,8 @@ export function onlyOnSql(on: ServerKind) {
   return `(${on_(on)} AND NOT ${on_(other)})`;
 }
 
-export const onlyOnColumn = `CASE WHEN ${onlyOnSql("plex")} THEN 'plex' WHEN ${onlyOnSql("jellyfin")} THEN 'jellyfin' END AS only_on`;
+export const onlyOnCase = `CASE WHEN ${onlyOnSql("plex")} THEN 'plex' WHEN ${onlyOnSql("jellyfin")} THEN 'jellyfin' END`;
+export const onlyOnColumn = `${onlyOnCase} AS only_on`;
 
 /** The comparison only means something once both a Plex and a Jellyfin server are enabled and synced. */
 export function presenceComparable(db: DB) {

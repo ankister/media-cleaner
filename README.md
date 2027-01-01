@@ -62,6 +62,8 @@ Inspirée de [Tracearr](https://github.com/connorgallopo/Tracearr) pour le suivi
 
 **Notifications** : dans l'application, Discord (webhook), Telegram (bot) et e-mail (SMTP), pour les nouvelles propositions et le résultat des suppressions. Discord envoie un seul récapitulatif, par défaut le 1er du mois à 9 h ; la fréquence (mois, semaine, jour ou immédiat), le jour et l'heure se choisissent dans les réglages.
 
+Discord prévient aussi, **sans attendre le récapitulatif**, quand un film ou une série n'est présent que sur Plex ou que sur Jellyfin. L'alerte part quand une deuxième synchronisation, au moins 30 minutes après la première, le confirme : l'autre serveur a ainsi le temps d'analyser un nouveau fichier. Chaque média est signalé une seule fois, sauf s'il revient sur les deux serveurs puis disparaît à nouveau de l'un d'eux. Cette alerte se désactive dans les réglages.
+
 **Interface** web responsive (mobile et ordinateur), un compte administrateur unique.
 
 ## Installation

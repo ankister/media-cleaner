@@ -56,7 +56,7 @@ describe("DiscordDigest", () => {
   it("defaults to the 1st of the month, also for settings saved before the option existed", () => {
     const db = openDb(":memory:");
     db.prepare("INSERT INTO settings (key, value) VALUES ('app', ?)").run(JSON.stringify({ discord: { enabled: true, webhookUrl: "x" } }));
-    expect(getSettings(db).discord).toEqual({ enabled: true, webhookUrl: "x", schedule: monthly });
+    expect(getSettings(db).discord).toEqual({ enabled: true, webhookUrl: "x", alertSingleServer: true, schedule: monthly });
   });
 
   it("sends nothing before the 1st, then a single summary", async () => {

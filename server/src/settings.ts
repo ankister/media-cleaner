@@ -14,7 +14,8 @@ export interface Settings {
   publicUrl: string;
   notifyOnNewCandidates: boolean;
   notifyOnDeletion: boolean;
-  discord: { enabled: boolean; webhookUrl: string; schedule: NotifySchedule };
+  /** `alertSingleServer`: tell at once, whatever the schedule, when a media is on Plex or Jellyfin only. */
+  discord: { enabled: boolean; webhookUrl: string; alertSingleServer: boolean; schedule: NotifySchedule };
   telegram: { enabled: boolean; botToken: string; chatId: string };
   email: {
     enabled: boolean;
@@ -36,7 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   publicUrl: "",
   notifyOnNewCandidates: true,
   notifyOnDeletion: true,
-  discord: { enabled: false, webhookUrl: "", schedule: { mode: "monthly", day: 1, weekday: 1, hour: 9 } },
+  discord: { enabled: false, webhookUrl: "", alertSingleServer: true, schedule: { mode: "monthly", day: 1, weekday: 1, hour: 9 } },
   telegram: { enabled: false, botToken: "", chatId: "" },
   email: { enabled: false, host: "", port: 587, secure: false, user: "", password: "", from: "", to: "" },
 };

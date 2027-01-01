@@ -103,6 +103,12 @@ export default function Settings() {
                 <input className="input" value={s.discord.webhookUrl} onChange={(e) => set("discord.webhookUrl", e.target.value)} placeholder="https://discord.com/api/webhooks/…" />
               </Field>
               <Schedule value={s.discord.schedule} onChange={(k, v) => set(`discord.schedule.${k}`, v)} />
+              <div>
+                <Toggle label="Alerte immédiate : média présent uniquement sur Plex ou Jellyfin" checked={s.discord.alertSingleServer} onChange={(v) => set("discord.alertSingleServer", v)} />
+                <p className="mt-1 text-xs text-ink-2">
+                  Envoyée sans attendre le récapitulatif, une seule fois par média, quand une deuxième synchronisation (toutes les {s.syncIntervalHours} h) confirme que l'autre serveur ne l'a toujours pas.
+                </p>
+              </div>
             </Channel>
 
             <Channel title="Telegram" enabled={s.telegram.enabled} onToggle={(v) => set("telegram.enabled", v)} onTest={() => test("telegram")}>
@@ -197,7 +203,7 @@ function Schedule({ value: v, onChange }: { value: any; onChange: (key: string, 
       <p className="mt-2 text-xs text-ink-2">
         {immediate
           ? "Un message à chaque événement : nouvelles propositions, suppressions, erreurs de synchronisation."
-          : "Un seul message récapitulatif : médias à valider, suppressions et erreurs de synchronisation. Rien n'est envoyé entre-temps, ni s'il n'y a rien à signaler."}
+          : "Un seul message récapitulatif : médias à valider, suppressions et erreurs de synchronisation. Rien d'autre n'est envoyé entre-temps, sauf l'alerte ci-dessous si elle est activée."}
       </p>
       {!immediate && next?.label && <p className="mt-1 text-xs text-ink">Prochain envoi : {next.label} ({next.timeZone})</p>}
     </div>

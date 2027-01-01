@@ -188,6 +188,12 @@ const MIGRATIONS: string[] = [
     created_at INTEGER NOT NULL
   );
   `,
+  // v7: media present on Plex or Jellyfin only (see notify/single-server.ts).
+  `
+  ALTER TABLE media_items ADD COLUMN single_on TEXT;
+  ALTER TABLE media_items ADD COLUMN single_since INTEGER;       -- first sync that saw it there only
+  ALTER TABLE media_items ADD COLUMN single_notified_at INTEGER;
+  `,
 ];
 
 export function openDb(file = path.join(config.dataDir, "media-cleaner.db")): DB {
